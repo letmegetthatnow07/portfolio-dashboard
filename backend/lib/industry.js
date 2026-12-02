@@ -2,25 +2,21 @@
 /**
  * INDUSTRY LAYER for the multibagger screen.
  *
- * THREE LAYERS
- *   A. Universal tests (multibagger.js, unchanged): 5-year after-tax return, entry valuation, growth quality and
- *      estimate depth, moat/runway, dilution, bear case. They apply to every business where the data is meaningful.
- *   B. Industry fundamentals (this file): which businesses the model can judge at all, which economic ranges to score
- *      them on (gross margin, ROIC), and the industry-specific measures that can be computed from the data we
- *      actually have (rule of 40 for software, interest cover for utilities, operating margin for payment networks).
- *      Things the data feed does NOT carry (ARR/retention, backlog, CET1, reserve life, rate base) are flagged as
- *      unverified. They are never invented.
- *   C. Sector regime (multibagger.js + PEER_GROUPS below): price trend and constituent fundamentals as risk context.
- *      Peer groups give a sharper comparison set than a broad ETF; the broad ETF stays as the fallback and the price leg.
+ * Phase 0 change: CLASSIFY BEFORE YOU SCORE, and never invent a classification.
+ *   classifyDetailed() returns { key, state, confidence, labels, candidates }
+ *     SPECIALIZED_MODEL        one specialised model matched (HIGH when two labels agree)
+ *     GENERAL_VERIFIED         labels exist and clearly describe an ordinary operating business
+ *     MIXED_MODEL              labels point to different specialised models: shown, never trusted blindly
+ *     CLASSIFICATION_UNVERIFIED no labels, or labels too generic to choose a model (key = UNCLASSIFIED)
+ *     MODEL_NOT_APPLICABLE     identified, but outside what this model can judge (banks, insurers, REITs...)
+ *   classifyIndustry() keeps its old signature and returns the key. A blank or generic label is no longer "GENERAL".
  *
- * RANGES ARE ONLY CHANGED WHERE THE ECONOMICS ARE STRUCTURALLY DIFFERENT (low-margin or capital-intensive businesses:
- * defence, healthcare services, utilities, mining, oil and gas). For high-margin industries (software, semiconductors, pharma,
- * biotech, medtech, payment networks) the default ranges already fit, and changing them would be curve-fitting by opinion, so
- * they keep the default and only gain the industry-specific measure and flags. The headline hurdles (22% after tax, 3x, 8%/10%
- * revenue growth) are NOT loosened per industry. Ranges are documented heuristics, not backtested. GENERAL = previous behaviour.
+ * THREE LAYERS (unchanged)
+ *   A. Universal tests (multibagger.js).  B. Industry fundamentals (this file).  C. Sector regime (multibagger.js + PEER_GROUPS).
+ * Ranges are only changed where economics are structurally different. Headline hurdles are NOT loosened per industry.
  */
 
-// First match wins, so order is specific -> generic. Tested against Finnhub, FMP and portfolio labels.
+// First match wins, so order is specific -> generic. Tested against Finnhub, FMP, SEC SIC and portfolio labels.
 const RULES = [
   [/\bbank|thrift|savings institution|mortgage finance/i, 'BANKS'],
   [/insur|reinsur/i, 'INSURANCE'],
@@ -39,12 +35,15 @@ const RULES = [
   [/\boil\b|gas e&p|petroleum|midstream|energy equipment|consumable fuels|drilling/i, 'OIL_GAS'],
 ];
 
-const DEFAULTS = { label: 'General', scope: 'IN', gmRange: [0.30, 0.70], roicRange: [0.08, 0.30], roicFloor: 0.10, cyclical: false, commodity: false, leverageModel: 'STANDARD' };
+// Labels that clearly describe an ordinary operating business with no specialised model. Anything else is UNVERIFIED.
+const KNOWN_GENERAL = /industrial|machinery|construction|engineering|building|transport|airline|marine|trucking|railroad|logistics|auto |automotive|auto parts|retail|restaurant|apparel|footwear|leisure|hotel|casino|consumer|household|personal products|packaged|food|beverage|tobacco|agricultur|telecom|communication services|media|entertainment|publishing|advertising|chemical|packaging|paper|forest|textile|education|staffing|commercial services|waste|environmental|travel|e-?commerce|homebuild|furnish|electrical equip|electrical component|electronic/i;
 
+const DEFAULTS = { label: 'General', scope: 'IN', gmRange: [0.30, 0.70], roicRange: [0.08, 0.30], roicFloor: 0.10, cyclical: false, commodity: false, leverageModel: 'STANDARD' };
 const OUT = (label, why) => ({ ...DEFAULTS, label, scope: 'OUT', outReason: why });
 
 const PROFILES = {
   GENERAL: { ...DEFAULTS },
+  UNCLASSIFIED: { ...DEFAULTS, label: 'Unclassified' },
   BANKS: OUT('Banks', 'Banks are outside this model: their economics are ROE, tangible book, credit losses and CET1 capital, not ROIC or free cash flow, and those inputs are not in the data feed. No verdict is given rather than a misleading one.'),
   INSURANCE: OUT('Insurance', 'Insurers are outside this model: they are judged on combined ratio, reserve adequacy, float and ROE, which are not in the data feed. No verdict is given rather than a misleading one.'),
   ASSET_MGMT: OUT('Asset managers, brokers, crypto-financials', 'Asset managers, brokers and crypto-financial firms are outside this model: AUM, net flows, fee margins and trading-revenue quality are not in the data feed, and reported revenue swings with markets. No verdict is given rather than a misleading one.'),
@@ -62,7 +61,8 @@ const PROFILES = {
   OIL_GAS: { ...DEFAULTS, label: 'Oil and gas', gmRange: [0.15, 0.40], roicRange: [0.05, 0.18], roicFloor: 0.06, cyclical: true, commodity: true },
 };
 
-// Layer C: sharper comparison sets than the broad ETF. `etf` stays the price leg and the fallback when a group has no cached reading.
+// Layer C: sharper comparison sets than the broad ETF. `etf` stays the price leg and the fallback.
+// These are REPRESENTATIVE SAMPLES, not the whole sector.
 const PEER_GROUPS = {
   SOFTWARE: { etf: 'XLK', peers: ['MSFT', 'ORCL', 'CRM', 'ADBE', 'NOW'] },
   PHARMA: { etf: 'XLV', peers: ['LLY', 'JNJ', 'MRK', 'ABBV', 'PFE'] },
@@ -72,14 +72,30 @@ const PEER_GROUPS = {
   MINING: { etf: 'XLB', peers: ['FCX', 'SCCO', 'NEM', 'RIO', 'BHP'] },
 };
 
-function classifyIndustry(...labels) {
-  const ls = labels.filter(l => typeof l === 'string' && l.trim());
-  for (const [rx, key] of RULES) if (ls.some(l => rx.test(l))) return key;
-  return 'GENERAL';
+const usableLabels = labels => labels.filter(l => typeof l === 'string' && l.trim());
+
+function classifyDetailed(...labels) {
+  const ls = usableLabels(labels);
+  if (!ls.length) return { key: 'UNCLASSIFIED', state: 'CLASSIFICATION_UNVERIFIED', confidence: 'NONE', labels: [], candidates: [] };
+  const matched = RULES.filter(([rx]) => ls.some(l => rx.test(l)));
+  if (matched.length) {
+    const keys = [...new Set(matched.map(m => m[1]))];
+    const key = keys[0];
+    const agreeing = ls.filter(l => RULES.some(([rx, k]) => k === key && rx.test(l))).length;
+    // Labels that point to DIFFERENT specialised models are a conflict worth showing, not a silent pick.
+    const perLabelKeys = new Set(ls.map(l => (RULES.find(([rx]) => rx.test(l)) || [])[1]).filter(Boolean));
+    if (perLabelKeys.size > 1) return { key, state: 'MIXED_MODEL', confidence: 'LOW', labels: ls, candidates: [...perLabelKeys] };
+    const out = PROFILES[key] && PROFILES[key].scope === 'OUT';
+    return { key, state: out ? 'MODEL_NOT_APPLICABLE' : 'SPECIALIZED_MODEL', confidence: agreeing >= 2 ? 'HIGH' : 'MEDIUM', labels: ls, candidates: keys };
+  }
+  if (ls.some(l => KNOWN_GENERAL.test(l))) return { key: 'GENERAL', state: 'GENERAL_VERIFIED', confidence: 'MEDIUM', labels: ls, candidates: ['GENERAL'] };
+  return { key: 'UNCLASSIFIED', state: 'CLASSIFICATION_UNVERIFIED', confidence: 'NONE', labels: ls, candidates: [] };
 }
 
-const profileOf = key => PROFILES[key] || PROFILES.GENERAL;
-/** A peer-group key if the industry has one, else null (caller falls back to the broad ETF). */
+/** Old signature, returns the key. UNCLASSIFIED means "we could not tell", which is different from GENERAL. */
+const classifyIndustry = (...labels) => classifyDetailed(...labels).key;
+
+const profileOf = key => PROFILES[key] || PROFILES.UNCLASSIFIED;
 const groupKey = industryKey => (PEER_GROUPS[industryKey] ? industryKey : null);
 const priceEtfFor = key => (PEER_GROUPS[key] ? PEER_GROUPS[key].etf : key);
 const constituentsFor = (key, etfConstituents = {}) => (PEER_GROUPS[key] ? PEER_GROUPS[key].peers : etfConstituents[key] || []);
@@ -88,10 +104,7 @@ const isCyclicalKey = (key, cyclicalEtfs = new Set()) => cyclicalEtfs.has(priceE
 const clamp01 = x => Math.max(0, Math.min(1, x));
 const lin = (x, lo, hi) => (x == null || !isFinite(x) ? null : clamp01((x - lo) / (hi - lo)) * 100);
 
-/**
- * Layer B measures computable from the feed. d = { revG, fcfM, opm, icovEff } (fractions; icovEff may be Infinity).
- * Returns { part: 0-100 | null, flags: [{code, level, text}] }. A null part is left out of the score (weights renormalise).
- */
+/** Layer B measures computable from the feed. Missing evidence is flagged, never invented. */
 function industryChecks(key, d = {}) {
   const flags = [];
   let part = null;
@@ -125,9 +138,12 @@ function industryChecks(key, d = {}) {
     case 'BIOTECH':
       flags.push({ code: 'PIPELINE_UNVERIFIED', level: 'amber', text: 'Pipeline stage, trial odds and cash runway are not in the data feed. Only commercial revenue and earnings can be judged.' });
       break;
+    case 'UNCLASSIFIED':
+      flags.push({ code: 'CLASSIFICATION_UNVERIFIED', level: 'amber', text: 'The business could not be classified from the available labels, so no industry model was applied. A new MULTIBAGGER verdict is blocked until the classification is verified.' });
+      break;
     default:
   }
   return { part, flags };
 }
 
-module.exports = { RULES, PROFILES, PEER_GROUPS, classifyIndustry, profileOf, groupKey, priceEtfFor, constituentsFor, isCyclicalKey, industryChecks };
+module.exports = { RULES, PROFILES, PEER_GROUPS, KNOWN_GENERAL, classifyDetailed, classifyIndustry, profileOf, groupKey, priceEtfFor, constituentsFor, isCyclicalKey, industryChecks };
