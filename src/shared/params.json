@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "paramsVersion": "2026-11-phase0",
+  "note": "Single source of truth for every shared number. Values equal the production values before Phase 0 (no recalibration). Backend and dashboard both read this file.",
+  "tax": { "exitTax": 0.15 },
+  "scoringProfiles": {
+    "stock_with_insider": { "fund": 0.60, "insider": 0.15, "rating": 0.10, "tech": 0.08, "news": 0.07 },
+    "stock_no_insider":   { "fund": 0.60, "rating": 0.15, "tech": 0.15, "news": 0.10 },
+    "etf_with_ratings":   { "tech": 0.50, "news": 0.30, "rating": 0.20 },
+    "etf_no_ratings":     { "tech": 0.65, "news": 0.35 }
+  },
+  "scoreBands": {
+    "strongBuy": { "default": 8.5, "BEAR": 9.0 },
+    "buy":       { "default": 7.5, "STRESSED": 7.8, "BEAR": 8.0 },
+    "hold": 4.5,
+    "reduce": 3.5
+  },
+  "marketRegime": { "stressedBelow": -3, "bearBelow": -8 },
+  "regime": { "marketNoiseAbove": -5, "watchAbove": -12 },
+  "beta": { "windowReturns": 63, "minReturns": 20, "min": 0.1, "max": 4.0 },
+  "spring": { "minQuality": 7.5, "minExcess7d": -8, "rsiBelow": 40, "days": 3 },
+  "add": { "minQualityFloor": 6.0, "minExcess21d": 5.0, "maxRsi": 70, "maxWeight": 0.10 },
+  "position": {
+    "stockCeilingByScore": [
+      { "minScore": 8.5, "maxPct": 30 }, { "minScore": 7.5, "maxPct": 25 },
+      { "minScore": 6.5, "maxPct": 20 }, { "minScore": 5.5, "maxPct": 16 },
+      { "minScore": 4.5, "maxPct": 12 }, { "minScore": 0,   "maxPct": 8 }
+    ],
+    "regimeCapsPct": { "BEAR": 15, "STRESSED": 18 }
+  }
+}
