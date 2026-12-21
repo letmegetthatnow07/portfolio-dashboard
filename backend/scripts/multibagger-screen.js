@@ -26,6 +26,7 @@ require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
 const { createClient } = require('redis');
 const mb = require('../lib/multibagger');
 const store = require('../lib/mb-store');
+const { isFundLikeRecord } = require('../lib/shared/instrument');
 const ci = require('../lib/ci-report');
 
 const SLEEP_MS = 2500;                        // 2 Finnhub calls/stock => ~48 calls/min (free limit 60)
@@ -193,7 +194,7 @@ async function main() {
   console.log(`MULTIBAGGER SCREEN  force=${FORCE} only=${ONLY || '-'}  cadence=${mb.PARAMS.REFRESH_DAYS}d  tax=${(mb.PARAMS.EXIT_TAX * 100).toFixed(1)}%`);
 
   // ── Portfolio: weekly thesis check (+ event triggers) ──────────────────────
-  const stocks = WATCHLIST_ONLY ? [] : (portfolio.stocks || []).filter(s => s.instrument_type !== 'ETF' && s.type !== 'ETF').filter(s => !ONLY || s.symbol === ONLY);
+  const stocks = WATCHLIST_ONLY ? [] : (portfolio.stocks || []).filter(s => !isFundLikeRecord(s)).filter(s => !ONLY || s.symbol === ONLY);
   const newPortfolio = (ONLY || WATCHLIST_ONLY) ? { ...blob.portfolio } : {};   // a partial run must never drop stored portfolio results
   let checked = 0, skippedFresh = 0;
   for (const s of stocks) {
