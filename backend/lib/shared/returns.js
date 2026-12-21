@@ -58,4 +58,14 @@ function nBarReturnPct(bars, n) {
   return ((b[b.length - 1].c - b[b.length - 1 - n].c) / b[b.length - 1 - n].c) * 100;
 }
 
-module.exports = { alignedReturns, calculateBetaDetailed, calculateBeta, excessReturn, nBarReturnPct, dayKey };
+/**
+ * A big one-day move is a likely split / bad print only if it is >= splitGuard.minAbsMove AND the price ratio matches a common
+ * split ratio (or its inverse) within tolerance. A genuine crash or spike of the same size is information and is kept.
+ */
+function looksLikeSplit(ret) {
+  if (!isNum(ret) || Math.abs(ret) < PARAMS.splitGuard.minAbsMove) return false;
+  const ratio = 1 + ret, tol = PARAMS.splitGuard.tolerance;
+  return PARAMS.splitGuard.ratios.some(r => Math.abs(ratio * r - 1) <= tol || Math.abs(ratio / r - 1) <= tol);
+}
+
+module.exports = { looksLikeSplit, alignedReturns, calculateBetaDetailed, calculateBeta, excessReturn, nBarReturnPct, dayKey };
