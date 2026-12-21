@@ -22,6 +22,8 @@ const path  = require('path');
 require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
 
 const { createClient: createRedisClient }    = require('redis');
+const { secGet, getCik } = require('../lib/shared/sec');
+const { isFundLikeRecord } = require('../lib/shared/instrument');
 const { createClient: createSupabaseClient } = require('@supabase/supabase-js');
 
 // ─── CONSTANTS ────────────────────────────────────────────────────────────────
@@ -30,7 +32,6 @@ const { createClient: createSupabaseClient } = require('@supabase/supabase-js');
 const GEMINI_ENDPOINT =
   'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
 
-const SEC_UA = { 'User-Agent': 'AlphaDashboard/1.0 (portfolio@example.com)' };
 
 // MD&A char budgets — covers 95%+ of large-cap sections
 const MDA_HARD_CAP_10K  = 40000; // 10-K MD&A is longer
@@ -51,8 +52,6 @@ const supabase = createSupabaseClient(
   process.env.SUPABASE_SERVICE_KEY,
   { realtime: { transport: _ws } }
 );
-
-const _cikCache = {};
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -91,20 +90,9 @@ function logHttpError(tag, symbol, context, e) {
 // ─── CIK LOOKUP ──────────────────────────────────────────────────────────────
 
 async function getCIK(symbol) {
-  if (_cikCache[symbol]) return _cikCache[symbol];
   try {
-    const res = await axios.get('https://www.sec.gov/files/company_tickers.json', {
-      headers: SEC_UA, timeout: 10000,
-    });
-    const company = Object.values(res.data || {}).find(
-      c => c.ticker === symbol.toUpperCase()
-    );
-    if (!company) {
-      console.warn(`  [CIK] ${symbol}: not found in SEC company_tickers.json`);
-      return null;
-    }
-    const cik = company.cik_str.toString().padStart(10, '0');
-    _cikCache[symbol] = cik;
+    const cik = await getCik(symbol);   // shared SEC client
+    if (!cik) console.warn(`  [CIK] ${symbol}: not found in the SEC ticker map`);
     return cik;
   } catch (e) {
     logHttpError('[CIK]', symbol, 'company_tickers.json', e);
@@ -252,9 +240,7 @@ function extractRiskSection(cleanText) {
 // ─── SEC FETCH ────────────────────────────────────────────────────────────────
 
 async function fetchLatest10KQ(cik) {
-  const res = await axios.get(`https://data.sec.gov/submissions/CIK${cik}.json`, {
-    headers: SEC_UA, timeout: 12000,
-  });
+  const res = await secGet(`https://data.sec.gov/submissions/CIK${cik}.json`, { timeout: 12000 });
   const recent = res.data?.filings?.recent;
   if (!recent?.form?.length) return null;
 
@@ -278,7 +264,7 @@ async function fetchPrimaryDocument(cik, filingMeta) {
   if (filingMeta.primaryDocument) {
     const url = `https://www.sec.gov/Archives/edgar/data/${cikNum}/${filingMeta.accessionRaw}/${filingMeta.primaryDocument}`;
     try {
-      const res = await axios.get(url, { headers: SEC_UA, timeout: 20000 });
+      const res = await secGet(url, { timeout: 20000 });
       if (res.data && String(res.data).length > 500) return res.data;
     } catch (e) {
       logHttpError('[EDGAR]', cikNum, `primaryDocument: ${filingMeta.primaryDocument}`, e);
@@ -289,7 +275,7 @@ async function fetchPrimaryDocument(cik, filingMeta) {
   const indexUrl = `https://www.sec.gov/Archives/edgar/data/${cikNum}/${filingMeta.accessionRaw}/index.json`;
   let items = [];
   try {
-    const idxRes = await axios.get(indexUrl, { headers: SEC_UA, timeout: 10000 });
+    const idxRes = await secGet(indexUrl, { timeout: 10000 });
     items = idxRes.data?.directory?.item ?? [];
   } catch (e) {
     logHttpError('[EDGAR]', cikNum, indexUrl, e);
@@ -317,7 +303,7 @@ async function fetchPrimaryDocument(cik, filingMeta) {
   if (!chosen?.name) throw new Error(`No primary document found in index.json for ${cikNum}/${filingMeta.accessionRaw}`);
 
   const docUrl = `https://www.sec.gov/Archives/edgar/data/${cikNum}/${filingMeta.accessionRaw}/${chosen.name}`;
-  const docRes = await axios.get(docUrl, { headers: SEC_UA, timeout: 25000 });
+  const docRes = await secGet(docUrl, { timeout: 25000 });
   return docRes.data;
 }
 
@@ -604,29 +590,6 @@ async function logToSupabase(symbol, filingMeta, geminiResult) {
 
 // ─── MARKET OPEN CHECK ────────────────────────────────────────────────────────
 
-async function checkMarketOpen() {
-  if (process.env.FORCE_RUN === 'true') {
-    console.log('  [Market] FORCE_RUN=true — bypassing market-closed check');
-    return true;
-  }
-
-  const todayStr = new Date().toISOString().split('T')[0];
-  try {
-    const rc = createRedisClient({ url: process.env.REDIS_URL });
-    rc.on('error', () => {});
-    await rc.connect();
-    const cached = await rc.get(`market_open_${todayStr}`).catch(() => null);
-    await rc.quit();
-    if (cached === 'closed') {
-      console.log('  [Market] Polygon status: closed');
-      return false;
-    }
-    return true;
-  } catch (e) {
-    console.warn(`  [Market] Redis check failed (${e.message}) — failing open`);
-    return true;
-  }
-}
 
 // ─── MAIN ─────────────────────────────────────────────────────────────────────
 
@@ -662,9 +625,7 @@ async function main() {
     process.exit(1);
   }
 
-  const stocks = (portfolio.stocks || []).filter(
-    s => s.type !== 'ETF' && s.instrument_type !== 'ETF'
-  );
+  const stocks = (portfolio.stocks || []).filter(s => !isFundLikeRecord(s));
 
   console.log(`Stocks (excl. ETFs): ${stocks.map(s => s.symbol).join(', ')}\n`);
 
