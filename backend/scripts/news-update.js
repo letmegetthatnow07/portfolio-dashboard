@@ -29,6 +29,9 @@ const axios        = require('axios');
 const logger       = require('../lib/logger');
 const ci           = require('../lib/ci-report');
 const newsAnalyzer = require('../lib/advancedNewsAnalyzer');
+const { scoreBand } = require('../lib/shared/score-band');
+const { newsWeightFor } = require('../lib/shared/scoring-snapshot');
+const { sessionDate } = require('../lib/market-calendar');
 
 const { createClient: createRedisClient }    = require('redis');
 const { createClient: createSupabaseClient } = require('@supabase/supabase-js');
@@ -49,7 +52,7 @@ const supabase = createSupabaseClient(
   { realtime: { transport: _ws } }
 );
 
-const TODAY = new Date().toISOString().split('T')[0];
+const TODAY = sessionDate();   // New York session date, same as every other job
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // ── Determine which run slot this is based on current UTC hour ───────────────
@@ -203,26 +206,6 @@ function scoreNewsWithRecency(rawNews, analyzedNews) {
   };
 }
 
-// ── Composite score helper (mirrors master calculation) ───────────────────────
-function computeComposite(breakdown, newsScore) {
-  const { fund = 5, tech = 5, rating = 5, insider = 5 } = breakdown;
-  return Math.max(0, Math.min(10,
-    (fund      * 0.29) +
-    (tech      * 0.16) +
-    (rating    * 0.20) +
-    (newsScore * 0.15) +
-    (insider   * 0.20)
-  ));
-}
-
-function getSignal(score) {
-  if (score >= 8.5) return 'STRONG_BUY';
-  if (score >= 7.5) return 'BUY';
-  if (score >= 4.5) return 'HOLD';
-  if (score >= 3.5) return 'REDUCE';
-  return 'SELL';
-}
-
 // ── Main ─────────────────────────────────────────────────────────────────────
 async function updateNewsOnly() {
   const runSlot = getRunSlot();
@@ -249,6 +232,16 @@ async function updateNewsOnly() {
       logger.error('Redis read failed: ' + e.message);
       issues.push('Redis read failed: ' + e.message);
     }
+  }
+
+  // Market regime written by the daily engine (same value the daily banding used). Missing = NORMAL, and it is logged.
+  let marketRegime = 'NORMAL';
+  if (redisClient) {
+    try {
+      const mr = JSON.parse(await redisClient.get('market_regime') || 'null');
+      if (mr?.regime && ['NORMAL', 'STRESSED', 'BEAR'].includes(mr.regime)) marketRegime = mr.regime;
+      else logger.warn('market_regime not in Redis: banding with NORMAL thresholds until the next daily run');
+    } catch (e) { logger.warn(`market_regime read failed (${e.message}): banding with NORMAL thresholds`); }
   }
 
   const stocks = portfolio.stocks || [];
@@ -306,15 +299,24 @@ async function updateNewsOnly() {
       if (redisClient && stock.score_breakdown) {
         // Only the news component moved, so move the total by news weight x change. (The old full recompute used the pre-rebuild weights
         // and silently dropped the earnings adjustment on every intraday run.) ETF news weight 0.35, stocks 0.07, as in daily-update.js.
-        const _w = (stock.instrument_type === 'ETF' || stock.type === 'ETF') ? 0.35 : 0.07;
-        const _oldNews = stock.score_breakdown.news ?? 5;
-        const newTotal = stock.score_breakdown._8kCriticalOverride ? (stock.latest_score ?? 0)
-          : Math.max(0, Math.min(10, (stock.latest_score ?? 5) + _w * (newsScore - _oldNews)));
-        const roundedTotal = Math.round(newTotal * 10) / 10;
-
-        stock.score_breakdown.news = newsScore;
-        stock.latest_score         = roundedTotal;
-        stock.composite_signal     = getSignal(roundedTotal);
+        // The weight is the one the daily score was BUILT with (profile + weights stored in score_breakdown by daily-update).
+        // Until the first nightly run after this change, a labelled legacy fallback derives it from the same params.json.
+        // If the weight or the stored score is unknown we do not guess: headlines are refreshed, the score is left alone.
+        const wInfo = newsWeightFor(stock);
+        const hasScore = typeof stock.latest_score === 'number' && Number.isFinite(stock.latest_score);
+        const oldNews = typeof stock.score_breakdown.news === 'number' ? stock.score_breakdown.news : null;
+        if (wInfo.weight == null || !hasScore || oldNews == null) {
+          issues.push(`${stock.symbol}: news weight or stored score unavailable (${wInfo.source}); headlines refreshed, score unchanged`);
+        } else {
+          const newTotal = stock.score_breakdown._8kCriticalOverride ? stock.latest_score
+            : Math.max(0, Math.min(10, stock.latest_score + wInfo.weight * (newsScore - oldNews)));
+          const roundedTotal = Math.round(newTotal * 10) / 10;
+          stock.score_breakdown.news = newsScore;
+          stock.latest_score         = roundedTotal;
+          stock.composite_signal     = scoreBand(roundedTotal, marketRegime);   // same banding function and regime as the daily engine
+          stock.composite_regime     = marketRegime;
+          stock.news_weight_source   = wInfo.source;
+        }
         stock.recent_news          = rawNews.map(n => ({
           headline:     n.headline,
           url:          n.url,
@@ -322,7 +324,7 @@ async function updateNewsOnly() {
         }));
         stock.news_last_updated = new Date().toISOString();
 
-        logger.info(`  ✓ Redis: composite ${roundedTotal}/10 → ${stock.composite_signal}`);
+        logger.info(`  ✓ Redis: composite ${stock.latest_score ?? 'n/a'}/10 → ${stock.composite_signal ?? 'n/a'} (${marketRegime})`);
         updatedCount++;
       }
 
