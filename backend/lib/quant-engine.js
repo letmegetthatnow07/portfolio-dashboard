@@ -1,6 +1,8 @@
 'use strict';
-const axios = require('axios');
 const logger = require('./logger');
+const R = require('./shared/returns');
+const { PARAMS } = require('./shared/params');
+const { secGet, getCik } = require('./shared/sec');
 
 /**
  * QUANT ENGINE — Regime Analysis & Signal Cascade
@@ -23,50 +25,24 @@ class QuantEngine {
   // stockHistory / spyHistory: arrays of { c: closePrice } sorted OLDEST→NEWEST
   // Uses the MOST RECENT 63 days of whatever history is passed in.
   calculateBeta(stockHistory, spyHistory) {
-    if (!stockHistory || !spyHistory) return 1.0;
+    // Date-aligned, shared with every other script. Returns null (never 1.0) when there is not enough overlap.
+    return R.calculateBetaDetailed(stockHistory, spyHistory).beta;
+  }
 
-    // Need at least 64 data points to compute 63 returns
-    const minLen = Math.min(stockHistory.length, spyHistory.length);
-    if (minLen < 10) return 1.0; // Not enough data — default to market beta
-
-    // Use the most recent available window, up to 63 days
-    const window = Math.min(63, minLen - 1);
-    const sSlice = stockHistory.slice(-window - 1);
-    const mSlice = spyHistory.slice(-window - 1);
-
-    const stockReturns = [];
-    const spyReturns   = [];
-
-    for (let i = 0; i < window; i++) {
-      stockReturns.push((sSlice[i+1].c - sSlice[i].c) / sSlice[i].c);
-      spyReturns.push(  (mSlice[i+1].c - mSlice[i].c) / mSlice[i].c);
-    }
-
-    const mean = arr => arr.reduce((a, b) => a + b, 0) / arr.length;
-    const meanSpy   = mean(spyReturns);
-    const meanStock = mean(stockReturns);
-
-    let covariance = 0, varianceSpy = 0;
-    for (let i = 0; i < window; i++) {
-      covariance  += (stockReturns[i] - meanStock) * (spyReturns[i] - meanSpy);
-      varianceSpy += (spyReturns[i] - meanSpy) ** 2;
-    }
-
-    if (varianceSpy === 0) return 1.0;
-    const beta = covariance / varianceSpy;
-
-    // Clamp to reasonable range — extreme beta values indicate data issues
-    return Math.max(0.1, Math.min(4.0, beta));
+  /** Same as calculateBeta but with the reason (state, n, flags) so callers can store coverage. */
+  calculateBetaDetailed(stockHistory, spyHistory) {
+    return R.calculateBetaDetailed(stockHistory, spyHistory);
   }
 
   // ─── 2. EXCESS RETURN & REGIME CLASSIFICATION ──────────────────────────────
   calculateExcessReturn(actualReturnPct, beta, spyReturnPct) {
-    return actualReturnPct - (beta * spyReturnPct);
+    return R.excessReturn(actualReturnPct, beta, spyReturnPct);   // null when any input is missing (never 0)
   }
 
   classifyRegime(excessReturnPct) {
-    if (excessReturnPct > -5)  return 'MARKET_NOISE';
-    if (excessReturnPct > -12) return 'WATCH';
+    if (typeof excessReturnPct !== 'number' || !Number.isFinite(excessReturnPct)) return 'INSUFFICIENT_DATA';
+    if (excessReturnPct > PARAMS.regime.marketNoiseAbove) return 'MARKET_NOISE';
+    if (excessReturnPct > PARAMS.regime.watchAbove) return 'WATCH';
     return 'IDIOSYNCRATIC_DECAY';
   }
 
@@ -140,6 +116,7 @@ class QuantEngine {
 
   evaluateFractalDecay(history252d, regime, moatWindows = {}) {
     // Market noise overrides cascade — hold regardless of window signals
+    if (regime === 'INSUFFICIENT_DATA') return 'INSUFFICIENT_DATA';
     if (regime === 'MARKET_NOISE') return 'HOLD_NOISE';
 
     // Moat-adjusted window sizes (from daily-update.js, sourced from Redis filing narrative).
@@ -174,22 +151,9 @@ class QuantEngine {
   // ─── 4. SEC EDGAR — CAPEX EXCEPTION ───────────────────────────────────────
   async fetchSECCashFlow(symbol) {
     try {
-      const mapRes = await axios.get('https://www.sec.gov/files/company_tickers.json', {
-        headers: { 'User-Agent': 'AlphaDashboard/1.0 (portfolio@example.com)' },
-        timeout: 8000,
-      });
-
-      const company = Object.values(mapRes.data).find(c => c.ticker === symbol);
-      if (!company) return null;
-
-      const cikStr   = company.cik_str.toString().padStart(10, '0');
-      const factsRes = await axios.get(
-        `https://data.sec.gov/api/xbrl/companyfacts/CIK${cikStr}.json`,
-        {
-          headers: { 'User-Agent': 'AlphaDashboard/1.0 (portfolio@example.com)' },
-          timeout: 12000,
-        }
-      );
+      const cikStr = await getCik(symbol);          // shared map: one download per process, real contact in the User-Agent
+      if (!cikStr) return null;
+      const factsRes = await secGet(`https://data.sec.gov/api/xbrl/companyfacts/CIK${cikStr}.json`, { timeout: 12000 });
 
       const gaap = factsRes.data.facts?.['us-gaap'];
       if (!gaap) return null;
@@ -272,17 +236,19 @@ class QuantEngine {
   // filtering out excellent businesses with minor FCF or D/E imperfections.
   evaluateSpring(history20d, qualityScore, excessReturn7d) {
     if (!history20d || history20d.length < 20) return false;
-    if (qualityScore <= 7.5)  return false;  // high quality required (was 8.0)
-    if (excessReturn7d == null || excessReturn7d < -8) return false;  // a dip of up to 8% is what a spring IS; deeper is a falling knife
+    if (!(qualityScore > PARAMS.spring.minQuality)) return false;
+    if (typeof excessReturn7d !== 'number' || !Number.isFinite(excessReturn7d) || excessReturn7d < PARAMS.spring.minExcess7d) return false;  // a dip of up to 8% is what a spring IS; deeper is a falling knife
 
+    const N = PARAMS.spring.days;
     const avgVol20d = history20d.reduce((sum, d) => sum + (d.v || 0), 0) / 20;
-    const anchor    = history20d[16]; // 3 trading days before today
+    if (!(avgVol20d > 0)) return false;               // no volume data: the volume leg cannot be confirmed, so no spring
+    const anchor    = history20d[20 - 1 - N];          // N trading days before today
 
-    for (let i = 17; i <= 19; i++) {
+    for (let i = 20 - N; i <= 19; i++) {
       const day   = history20d[i];
-      const rsiOk   = day.rsi < 40;
+      const rsiOk   = typeof day.rsi === 'number' && day.rsi < PARAMS.spring.rsiBelow;
       const priceOk = day.c > anchor.c;
-      const volOk   = avgVol20d > 0 ? day.v > avgVol20d : true; // skip vol check if no data
+      const volOk   = typeof day.v === 'number' && day.v > avgVol20d;
       if (!(rsiOk && priceOk && volOk)) return false;
     }
 
@@ -305,12 +271,12 @@ class QuantEngine {
     // from generating false ADD signals during the ~63-day contamination window.
     // CRWD at fundScore=5.1 (hypergrowth) → fails 6.0 floor → ADD suppressed.
     // GEV at fundScore=9.6 → passes → ADD correctly fires.
-    const qualityImproving = qualityNow > qualityStart && qualityNow > 6.0;
+    const qualityImproving = qualityNow > qualityStart && qualityNow > PARAMS.add.minQualityFloor;
 
     // Core conditions
-    const alphaCrushing  = excessReturnPct > 5.0;  // measures excess return (alpha), not beta
-    const notOverbought  = currentRsi < 70;
-    const underMaxWeight = currentWeight < 0.10;
+    const alphaCrushing  = typeof excessReturnPct === 'number' && excessReturnPct > PARAMS.add.minExcess21d;  // measures excess return (alpha), not beta
+    const notOverbought  = typeof currentRsi === 'number' && currentRsi < PARAMS.add.maxRsi;
+    const underMaxWeight = currentWeight < PARAMS.add.maxWeight;
 
     return qualityImproving && alphaCrushing && notOverbought && underMaxWeight;
   }
