@@ -1,4 +1,6 @@
 import { createClient } from 'redis';
+import instrument from '../../backend/lib/shared/instrument.js';
+const { classifyInstrument, legacyInstrumentType } = instrument;
 
 // ─── REDIS CLIENT ────────────────────────────────────────────────────────────
 
@@ -43,9 +45,11 @@ async function enrichInstrument(symbol) {
     industry:        'Unknown',
     exchange:        null,
     country:         null,
-    currency:        'USD',
-    isETF:           false,           // confirmed via dual-source check
-    instrumentType:  'Common Stock',  // raw Finnhub type string
+    currency:        null,            // only set when a provider states it (never assumed USD)
+    isETF:           false,           // legacy flag: true for anything on the fund path
+    instrumentType:  null,            // raw Finnhub type string (null = lookup returned nothing)
+    classification:  null,            // shared taxonomy result (type, scoringPath, verified, flags)
+    lookupOk:        false,
     expenseRatio:    null,            // annual % cost (ETFs only)
     isActivelyTrading: true,
     logoUrl:         null,
@@ -85,10 +89,9 @@ async function enrichInstrument(symbol) {
     if (fmp.image)       result.logoUrl  = fmp.image;
     if (fmp.isActivelyTrading === false) result.isActivelyTrading = false;
 
-    // ETF detection via FMP — most reliable for US ETFs
-    if (fmp.isEtf === true || fmp.isFund === true) {
-      result.isETF = true;
-    }
+    result.fmpIsEtf = fmp.isEtf === true;
+    result.fmpIsFund = fmp.isFund === true;
+    result.lookupOk = true;
   }
 
   // ── Process Finnhub profile ──────────────────────────────────────────────────
@@ -102,11 +105,8 @@ async function enrichInstrument(symbol) {
     // Store raw type string for logging
     if (fhProfile.type) result.instrumentType = fhProfile.type;
 
-    // ETF detection via Finnhub — catches types FMP might miss
-    const ETF_TYPES = new Set(['ETP', 'ETF', 'Closed-End Fund', 'REIT', 'Open-End Fund']);
-    if (ETF_TYPES.has(fhProfile.type)) {
-      result.isETF = true;
-    }
+    if (fhProfile.name || fhProfile.type) result.lookupOk = true;
+    if (fhProfile.currency && !fmp?.currency) result.currency = fhProfile.currency;
 
     // Expense ratio — Finnhub provides this for ETFs in decimal (e.g. 0.0013 = 0.13%)
     if (fhProfile.expenseRatio != null) {
@@ -127,6 +127,11 @@ async function enrichInstrument(symbol) {
     result.changePercent  = fhQuote.dp || 0;
   }
 
+  // One taxonomy for the whole system (backend/lib/shared/instrument.js): an unknown security stays UNKNOWN, never "Stock".
+  result.classification = classifyInstrument({
+    finnhubType: result.instrumentType, fmpIsEtf: result.fmpIsEtf ?? null, fmpIsFund: result.fmpIsFund ?? null, lookupOk: result.lookupOk,
+  });
+  result.isETF = result.classification.scoringPath === 'FUND_TECH_NEWS';
   return result;
 }
 
@@ -177,8 +182,8 @@ export default async function handler(req, res) {
     // This is a one-time cost on add, not per-day. Worth the wait.
     let enriched = {
       name: cleanSymbol, sector: 'Unknown', industry: 'Unknown',
-      exchange: null, country: null, currency: 'USD',
-      isETF: false, instrumentType: 'Common Stock',
+      exchange: null, country: null, currency: null,
+      isETF: false, instrumentType: null, lookupOk: false, classification: null,
       expenseRatio: null, isActivelyTrading: true,
       logoUrl: null, currentPrice: 0, changePercent: 0,
     };
@@ -191,22 +196,26 @@ export default async function handler(req, res) {
       // Non-fatal — stock is added with defaults, EOD run will fill in data
     }
 
-    // ── Manual type override ─────────────────────────────────────────────────
-    // If the user explicitly passed type='ETF' in the request body, respect that.
-    // This is a safety valve for instruments our APIs might misclassify.
-    if (manualType === 'ETF' || manualType === 'etf') {
-      enriched.isETF = true;
-    }
-    if (manualType === 'Stock' || manualType === 'stock') {
-      enriched.isETF = false; // override if user corrects a misclassification
-    }
+    // ── Manual type ──────────────────────────────────────────────────────────
+    // The provider wins. The manual choice only fills in a type the providers could not give (stays flagged USER_ASSERTED_TYPE),
+    // and a manual choice that disagrees with the provider is flagged USER_TYPE_DIFFERS_FROM_PROVIDER so it is visible, not silent.
+    enriched.classification = classifyInstrument({
+      finnhubType: enriched.instrumentType, fmpIsEtf: enriched.fmpIsEtf ?? null, fmpIsFund: enriched.fmpIsFund ?? null,
+      lookupOk: enriched.lookupOk, manualType,
+    });
+    enriched.isETF = enriched.classification.scoringPath === 'FUND_TECH_NEWS';
+    const cls = enriched.classification;
 
     // ── Build stock object ───────────────────────────────────────────────────
     const newStock = {
       id:           Date.now().toString(),
       symbol:       cleanSymbol,
       name:         enriched.name,
-      type:         enriched.isETF ? 'ETF' : 'Stock',
+      type:         legacyInstrumentType(cls),         // 'ETF' for every fund-path security, 'Unknown' if unverified
+      instrument_class:    cls.type,                     // STOCK | ADR | PREFERRED | REIT | ETF | FUND_OTHER | UNKNOWN
+      scoring_path:        cls.scoringPath,              // OPERATING_COMPANY | FUND_TECH_NEWS | BLOCKED
+      instrument_verified: cls.verified,                 // VERIFIED | MANUAL | UNVERIFIED
+      instrument_flags:    cls.flags,
       instrument_type_raw: enriched.instrumentType,  // e.g. "ETP", "Common Stock", "REIT"
       region:       enriched.country || req.body.region || 'Global',
       sector:       enriched.sector,
@@ -221,14 +230,14 @@ export default async function handler(req, res) {
       quantity:       qty,
       average_price:  avgPx,
 
-      // Live data — populated immediately from Finnhub quote, updated nightly
-      current_price:  enriched.currentPrice,
-      change_percent: enriched.changePercent,
+      // Live data — populated immediately from the Finnhub quote (null = the quote failed), updated nightly
+      current_price:  enriched.currentPrice > 0 ? enriched.currentPrice : null,
+      change_percent: enriched.currentPrice > 0 ? enriched.changePercent : null,
 
-      // Score defaults — will be populated by first EOD run
-      latest_score:   5,
-      signal:         'HOLD',
-      instrument_type: enriched.isETF ? 'ETF' : 'Stock',
+      // No score yet: null, not a neutral 5 and not HOLD. The first EOD run fills these in.
+      latest_score:   null,
+      signal:         'PENDING',
+      instrument_type: legacyInstrumentType(cls),
 
       // Timestamps
       createdAt:  new Date().toISOString(),
