@@ -476,7 +476,7 @@ export const ScreenerView = ({ toast, confirm, onPromote }) => {
 // ── Multibagger tab: your holdings, kept separate from the quality score ─────
 export const MultibaggerTab = ({ portfolio, mbData, onCheck, checkingSym }) => {
   const [open, setOpen] = useState(null);
-  const stocks = (portfolio || []).filter(s => s.instrument_type !== 'ETF' && s.type !== 'ETF');
+  const stocks = (portfolio || []).filter(s => !(s.scoring_path ? s.scoring_path === 'FUND_TECH_NEWS' : (s.instrument_type === 'ETF' || s.type === 'ETF')));
   const rank = r => (r?.status === 'FAIL' && (r.action === 'REVIEW_EXIT' || r.action === 'THESIS_AT_RISK') ? 0 : r?.status === 'PASS' ? 1 : r?.status === 'FAIL' ? 2 : 3);
   const rows = stocks.map(st => ({ st, r: mbData[st.symbol] }))
     .sort((a, b) => rank(a.r) - rank(b.r) || (b.r?.score ?? -1) - (a.r?.score ?? -1) || a.st.symbol.localeCompare(b.st.symbol));
