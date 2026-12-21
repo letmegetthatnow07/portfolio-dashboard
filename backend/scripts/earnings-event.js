@@ -27,6 +27,8 @@ require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
 const { createClient: createRedisClient }    = require('redis');
 const { createClient: createSupabaseClient } = require('@supabase/supabase-js');
 const ec = require('../lib/earnings-context');
+const { secGet, getCik } = require('../lib/shared/sec');
+const { isFundLikeRecord } = require('../lib/shared/instrument');
 
 // ─── CONSTANTS ────────────────────────────────────────────────────────────────
 
@@ -56,35 +58,6 @@ const isoDay = d => new Date(d).toISOString().split('T')[0];
 
 // ─── MARKET HOLIDAY GUARD ─────────────────────────────────────────────────────
 
-async function checkMarketOpen() {
-  if (process.env.FORCE_RUN === 'true') {
-    console.log('  [Market] FORCE_RUN=true — bypassing market-closed check');
-    return true;
-  }
-  const todayStr = new Date().toISOString().split('T')[0];
-  const _r = createRedisClient({ url: process.env.REDIS_URL });
-  _r.on('error', () => {});
-  await _r.connect().catch(() => {});
-  const cached = await _r.get(`market_open_${todayStr}`).catch(() => null);
-  if (cached === 'closed') { await _r.quit().catch(() => {}); return false; }
-  if (!cached) {
-    try {
-      const res = await axios.get(
-        `https://api.polygon.io/v1/marketstatus/now?apiKey=${process.env.POLYGON_API_KEY}`,
-        { timeout: 6000 }
-      );
-      const status = res.data?.market ?? 'open';
-      await _r.set(`market_open_${todayStr}`, status, { EX: 43200 }).catch(() => {});
-      await _r.quit().catch(() => {});
-      return status !== 'closed';
-    } catch (e) {
-      await _r.quit().catch(() => {});
-      return true; // fail open
-    }
-  }
-  await _r.quit().catch(() => {});
-  return true;
-}
 
 // ─── PORTFOLIO ────────────────────────────────────────────────────────────────
 
@@ -98,7 +71,7 @@ async function getPortfolioSymbols() {
   if (!raw) return [];
   const portfolio = JSON.parse(raw);
   return (portfolio.stocks || [])
-    .filter(s => s.type !== 'ETF' && s.instrument_type !== 'ETF')
+    .filter(s => !isFundLikeRecord(s))   // fund-path securities (ETF/REIT/fund) have no earnings reports
     .map(s => s.symbol.toUpperCase());
 }
 
@@ -193,23 +166,8 @@ async function getEarningsToday(symbols) {
 
 // ─── STEP B2: FETCH EARNINGS PRESS RELEASE ────────────────────────────────────
 
-const _cikCache = {};
-
 async function getCIK(symbol) {
-  if (_cikCache[symbol]) return _cikCache[symbol];
-  try {
-    const res = await axios.get('https://www.sec.gov/files/company_tickers.json', {
-      headers: { 'User-Agent': 'AlphaDashboard/1.0 (portfolio@example.com)' },
-      timeout: 8000,
-    });
-    const company = Object.values(res.data).find(c => c.ticker === symbol.toUpperCase());
-    if (!company) return null;
-    const cik = company.cik_str.toString().padStart(10, '0');
-    _cikCache[symbol] = cik;
-    return cik;
-  } catch (e) {
-    return null;
-  }
+  try { return await getCik(symbol); } catch (e) { return null; }   // shared SEC client: one map per process, real contact in the User-Agent
 }
 
 async function fetchEarningsPressRelease(symbol) {
@@ -217,10 +175,7 @@ async function fetchEarningsPressRelease(symbol) {
   if (!cik) return null;
 
   try {
-    const res = await axios.get(`https://data.sec.gov/submissions/CIK${cik}.json`, {
-      headers: { 'User-Agent': 'AlphaDashboard/1.0 (portfolio@example.com)' },
-      timeout: 10000,
-    });
+    const res = await secGet(`https://data.sec.gov/submissions/CIK${cik}.json`, { timeout: 10000 });
 
     const filings = res.data?.filings?.recent;
     if (!filings) return null;
@@ -246,10 +201,7 @@ async function fetchEarningsPressRelease(symbol) {
     const indexJsonUrl = `https://www.sec.gov/Archives/edgar/data/${cikNum}/${accessionRaw}/index.json`;
     let ex991Name = null;
     try {
-      const idxRes = await axios.get(indexJsonUrl, {
-        headers: { 'User-Agent': 'AlphaDashboard/1.0 (portfolio@example.com)' },
-        timeout: 8000,
-      });
+      const idxRes = await secGet(indexJsonUrl, { timeout: 8000 });
       const items = idxRes.data?.directory?.item ?? [];
       const ex991Item = items.find(i =>
         i.type === 'EX-99.1' ||
@@ -266,10 +218,7 @@ async function fetchEarningsPressRelease(symbol) {
       try {
         const accessionFormatted = filings.accessionNumber[idx];
         const htmUrl = `https://www.sec.gov/Archives/edgar/data/${cikNum}/${accessionRaw}/${accessionFormatted}-index.htm`;
-        const htmRes = await axios.get(htmUrl, {
-          headers: { 'User-Agent': 'AlphaDashboard/1.0 (portfolio@example.com)' },
-          timeout: 8000,
-        });
+        const htmRes = await secGet(htmUrl, { timeout: 8000 });
         const match = htmRes.data.match(
           /href="([^"]*(?:ex-?99[-_.]?1|exhibit[-_]?99[-_.]?1|ex99[-_.]?1|pressrelease)[^"]*\.htm[^"]*)"[^>]*>/i
         );
@@ -285,10 +234,7 @@ async function fetchEarningsPressRelease(symbol) {
     }
 
     const docUrl = `https://www.sec.gov/Archives/edgar/data/${cikNum}/${accessionRaw}/${ex991Name}`;
-    const docRes = await axios.get(docUrl, {
-      headers: { 'User-Agent': 'AlphaDashboard/1.0 (portfolio@example.com)' },
-      timeout: 10000,
-    });
+    const docRes = await secGet(docUrl, { timeout: 10000 });
 
     const text = docRes.data
       .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, '')
