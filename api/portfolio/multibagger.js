@@ -6,6 +6,8 @@
 // the old quality engine's output from it and the result is stored under the portfolio.
 import { createClient } from 'redis';
 import mb from '../../backend/lib/multibagger.js';
+import instrument from '../../backend/lib/shared/instrument.js';
+const { isFundLikeRecord } = instrument;
 
 // History saving is optional: if the store module or Supabase is unavailable the route must still work.
 async function loadStore() {
@@ -47,7 +49,7 @@ export default async function handler(req, res) {
     const portfolio = parse(await client.get('portfolio')) || { stocks: [] };
     const stock = (portfolio.stocks || []).find(s => s.symbol.toUpperCase() === symbol) || null;
     if (!stock) return res.status(404).json({ error: `${symbol} is not in the portfolio. Use the Screener tab for stocks you do not own.` });
-    if (stock.instrument_type === 'ETF' || stock.type === 'ETF') {
+    if (isFundLikeRecord(stock)) {
       return res.status(200).json({ result: { symbol, status: 'NOT_APPLICABLE', verdict: 'NOT_APPLICABLE' } });
     }
     const held = (Number(stock.quantity) || 0) > 0;
@@ -70,8 +72,9 @@ export default async function handler(req, res) {
 
     blob.portfolio[symbol] = result;
     await client.set(mb.KEY, JSON.stringify(blob));
-    { const store = await loadStore(); if (store) await store.saveResults([{ result, source: 'portfolio' }]); }   // permanent history; never throws
-    return res.status(200).json({ result });
+    let history = { saved: 0, error: 'history store unavailable' };
+    { const store = await loadStore(); if (store) history = await store.saveResults([{ result, source: 'portfolio' }]); }   // permanent history; never throws
+    return res.status(200).json({ result, history });   // the caller can see whether the audit trail was saved
   } catch (err) {
     console.error('[multibagger API]', err.message);
     return res.status(500).json({ error: 'Screening failed', message: err.message });
