@@ -50,9 +50,11 @@
  */
 
 // CGT_RATE: a decimal in [0,1) such as 0.15, or a percentage string such as "15%". Anything else is a configuration error.
+const { PARAMS: SHARED } = require('./shared/params');
+const { classifyInstrument, isFundLikeRecord } = require('./shared/instrument');
 const envRate = (() => {
   const raw = process.env.CGT_RATE;
-  if (raw == null || raw === '') return 0.15;
+  if (raw == null || raw === '') return SHARED.tax.exitTax;   // default comes from src/shared/params.json (the dashboard reads the same number)
   const txt = String(raw).trim();
   const r = txt.endsWith('%') ? Number(txt.slice(0, -1)) / 100 : Number(txt);
   if (!isFinite(r) || r < 0 || r >= 1) {
@@ -324,8 +326,8 @@ async function finnhub(path, params, token, tries = 3) {
   }
   return null;
 }
-const ETF_TYPES = new Set(['ETP', 'ETF', 'Closed-End Fund', 'Open-End Fund', 'REIT']);   // mirrors the old engine's classification
-const isEtfProfile = profile => !!profile && ETF_TYPES.has(profile.type);
+// Same taxonomy as the daily engine and add.js (lib/shared/instrument.js): anything on the fund path is not an operating company.
+const isEtfProfile = profile => !!profile && classifyInstrument({ finnhubType: profile.type || null }).scoringPath === 'FUND_TECH_NEWS';
 
 /**
  * Annual analyst estimates -> revenue / EPS CAGR (+ nearest forward EPS for a forward P/E).
@@ -561,7 +563,7 @@ function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null
   // The quality engine only scores PORTFOLIO stocks. A watchlist result must stay UNVERIFIED even if a record is passed in by mistake.
   if (source === 'watchlist') stock = null;
   const nm = profile.name || stock?.name || symbol;
-  if (isETF || stock?.instrument_type === 'ETF' || stock?.type === 'ETF') {
+  if (isETF || isFundLikeRecord(stock)) {
     return { symbol, name: nm, source, held, asOf: now, verdict: 'NOT_APPLICABLE', status: 'NOT_APPLICABLE', isCompounder: false, score: null, flags: [], reasons: ['ETFs and funds are not screened: the multibagger test applies to individual operating companies.'], confidence: 'LOW' };
   }
   const m = metric;
