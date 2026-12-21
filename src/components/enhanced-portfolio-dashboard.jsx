@@ -5,6 +5,7 @@ import CorrelationHeatmap from './CorrelationHeatmap';
 import { useFeedback } from './ui-feedback';
 import { ScreenerView, MultibaggerTab } from './MultibaggerViews';
 import HistoryView from './HistoryView';
+import PARAMS from '../shared/params.json';   // one source for tax, weights and ceilings (the backend reads the same file)
 
 // ── Signal Configuration ──────────────────────────────────────────────────────
 const SIGNAL_CFG = {
@@ -78,6 +79,11 @@ const SIGNAL_CFG = {
     action: 'Structural breakdown confirmed. Plan an exit.',
     why: '12-month sustained underperformance beyond what market conditions explain.',
   },
+  PENDING: {
+    color: '#9ca3af', label: 'Pending', tier: 'flat',
+    action: 'Awaiting the first nightly score.',
+    why: 'Just added: the daily engine has not scored this holding yet. No score is shown rather than an assumed one.',
+  },
   INSUFFICIENT_DATA: {
     color: '#9ca3af', label: 'No Data', tier: 'flat',
     action: 'Insufficient history. Hold and wait for data.',
@@ -85,6 +91,15 @@ const SIGNAL_CFG = {
   },
 };
 
+
+// Fund-path securities (ETF / REIT / other funds). Same rule as backend/lib/shared/instrument.js (isFundLikeRecord).
+const isFundLike = (s) => !!s && (s.scoring_path ? s.scoring_path === 'FUND_TECH_NEWS' : (s.instrument_type === 'ETF' || s.type === 'ETF'));
+// Weight shown next to a score component: the weight the daily score was actually built with (stored in score_breakdown),
+// else the params.json profile for the instrument type. null (no weight) shows no percentage.
+const wLabel = (stock, key) => {
+  const w = stock?.score_breakdown?.weights?.[key] ?? PARAMS.scoringProfiles[isFundLike(stock) ? 'etf_no_ratings' : 'stock_with_insider'][key];
+  return typeof w === 'number' ? ` (${Math.round(w * 100)}%)` : '';
+};
 
 const sig = (s) => SIGNAL_CFG[s || ''] || { color: '#6b7280', label: s || 'Pending', tier: 'flat', action: '', why: '' };
 const sigClass = (cfg, signal) =>
@@ -94,7 +109,7 @@ const sigClass = (cfg, signal) =>
 
 // Indian tax on foreign (US) shares: LTCG 12.5% if held > 24 months, STCG at slab rate.
 // Surcharge + 4% cess push the all-in LTCG to roughly 15% at the top. Verify with your CA.
-const EXIT_TAX_EST = 0.15;
+const EXIT_TAX_EST = PARAMS.tax.exitTax;
 
 // ── Formatting Utilities ──────────────────────────────────────────────────────
 const fmtUSD = (n, compact = false) => {
@@ -166,7 +181,7 @@ const getWeightAssessment = (
 
   // Total value and ETF weight so we can compute weight within stock-only allocation
   const totalPortVal = allPortfolio.reduce((s, x) => s + ((x.current_price || 0) * (x.quantity || 0)), 0);
-  const etfVal = allPortfolio.filter(s => s.instrument_type === 'ETF').reduce((s, x) => s + ((x.current_price || 0) * (x.quantity || 0)), 0);
+  const etfVal = allPortfolio.filter(isFundLike).reduce((s, x) => s + ((x.current_price || 0) * (x.quantity || 0)), 0);
   const stockAllocPct = totalPortVal > 0 ? ((totalPortVal - etfVal) / totalPortVal) * 100 : 100;
   // Restate this stock's weight as % of stock-only allocation
   const effectiveWt = stockAllocPct > 0 ? (weightPct / stockAllocPct) * 100 : weightPct;
@@ -179,16 +194,10 @@ const getWeightAssessment = (
 
   // Absolute ceiling — generous safety valve, not primary signal
   let absCeiling;
-  if      (score >= 8.5) absCeiling = 30;
-  else if (score >= 7.5) absCeiling = 25;
-  else if (score >= 6.5) absCeiling = 20;
-  else if (score >= 5.5) absCeiling = 16;
-  else if (score >= 4.5) absCeiling = 12;
-  else                   absCeiling = 8;
+  absCeiling = (PARAMS.position.stockCeilingByScore.find(b => score >= b.minScore) || { maxPct: 8 }).maxPct;
 
   if (!isSpring) {
-    if      (marketRegime === 'BEAR')     absCeiling = Math.min(absCeiling, 15);
-    else if (marketRegime === 'STRESSED') absCeiling = Math.min(absCeiling, 18);
+    if (PARAMS.position.regimeCapsPct[marketRegime] != null) absCeiling = Math.min(absCeiling, PARAMS.position.regimeCapsPct[marketRegime]);
   }
 
   let color, verdict, icon;
@@ -476,7 +485,7 @@ const DetailPanel = ({ stock }) => {
   const fcfYieldPct = (stock.fcf_yield != null && stock.fcf_yield > 0) ? (stock.fcf_yield * 100) : null;
   const sbcPct = stock.sbc_to_market_cap;
   const filingScore = stock.filing_sentiment;
-  const isETF = stock.instrument_type === 'ETF';
+  const isETF = isFundLike(stock);
 
   const filingLabel = filingScore == null ? null
     : filingScore >= 7 ? 'Positive tone' : filingScore >= 5 ? 'Neutral tone'
@@ -887,14 +896,14 @@ const DetailPanel = ({ stock }) => {
                   )}
                 {isETF ? (
                   <>
-                    <FundRow label="Price Trend (65%)" value={stock.score_tech != null ? `${stock.score_tech.toFixed(1)}/10` : null}
+                    <FundRow label={`Price Trend${wLabel(stock, 'tech')}`} value={stock.score_tech != null ? `${stock.score_tech.toFixed(1)}/10` : null}
                       hint="SMA-200 trend + RSI momentum — primary signal for ETFs" positive={stock.score_tech != null ? stock.score_tech >= 6 : undefined} />
-                    <FundRow label="News Sentiment (35%)" value={stock.score_news != null ? `${stock.score_news.toFixed(1)}/10` : null}
+                    <FundRow label={`News Sentiment${wLabel(stock, 'news')}`} value={stock.score_news != null ? `${stock.score_news.toFixed(1)}/10` : null}
                       hint="Sector/theme news — macro events relevant to the fund" positive={stock.score_news != null ? stock.score_news >= 6 : undefined} />
                   </>
                 ) : (
                   <>
-                    <FundRow label="Business Quality (60%)" value={stock.score_fund != null ? `${stock.score_fund.toFixed(1)}/10` : null}
+                    <FundRow label={`Business Quality${wLabel(stock, 'fund')}`} value={stock.score_fund != null ? `${stock.score_fund.toFixed(1)}/10` : null}
                       hint="ROIC · SBC-adjusted FCF · Debt · Revenue growth · Competitive moat · FCF yield valuation"
                       positive={stock.score_fund != null ? stock.score_fund >= 6 : undefined} />
                     {fcfYieldPct != null && (() => {
@@ -907,15 +916,15 @@ const DetailPanel = ({ stock }) => {
                           hint={`FCF yield of ${fcfYieldPct.toFixed(1)}% applied a ${adjLabel} adjustment.`} />
                       );
                     })()}
-                    <FundRow label="Insider Activity (15%)" value={stock.score_insider != null ? `${stock.score_insider.toFixed(1)}/10` : null}
+                    <FundRow label={`Insider Activity${wLabel(stock, 'insider')}`} value={stock.score_insider != null ? `${stock.score_insider.toFixed(1)}/10` : null}
                       hint="CEO/CFO open-market buys (3x weight). Excludes grants, withholding, option exercises."
                       positive={stock.score_insider != null ? stock.score_insider >= 6 : undefined} />
-                    <FundRow label="Analyst Consensus (10%)" value={stock.score_rating != null ? `${stock.score_rating.toFixed(1)}/10` : null}
+                    <FundRow label={`Analyst Consensus${wLabel(stock, 'rating')}`} value={stock.score_rating != null ? `${stock.score_rating.toFixed(1)}/10` : null}
                       hint="Buy/sell/hold consensus + upgrade/downgrade velocity" positive={stock.score_rating != null ? stock.score_rating >= 6 : undefined} />
-                    <FundRow label="Price Trend (8%)" value={stock.score_tech != null ? `${stock.score_tech.toFixed(1)}/10` : null}
+                    <FundRow label={`Price Trend${wLabel(stock, 'tech')}`} value={stock.score_tech != null ? `${stock.score_tech.toFixed(1)}/10` : null}
                       hint="SMA-200 trend (60%) + RSI (40%). Oversold quality stocks score high."
                       positive={stock.score_tech != null ? stock.score_tech >= 6 : undefined} />
-                    <FundRow label="News Sentiment (7%)" value={stock.score_news != null ? `${stock.score_news.toFixed(1)}/10` : null}
+                    <FundRow label={`News Sentiment${wLabel(stock, 'news')}`} value={stock.score_news != null ? `${stock.score_news.toFixed(1)}/10` : null}
                       hint="3x daily news runs weighted by recency. Low weight intentional." positive={stock.score_news != null ? stock.score_news >= 6 : undefined} />
                   </>
                 )}
@@ -1581,7 +1590,7 @@ const EnhancedPortfolioDashboard = () => {
 
                   const score = (stock.latest_score != null ? stock.latest_score : 5);
                   const wPct = totalVal > 0 ? (tv / totalVal) * 100 : 0;
-                  const wa = getWeightAssessment(wPct, score, stock.signal || '', portfolio, mr, stock.instrument_type === 'ETF', stock.excess_return);
+                  const wa = getWeightAssessment(wPct, score, stock.signal || '', portfolio, mr, isFundLike(stock), stock.excess_return);
 
                   return (
                     <React.Fragment key={stock.id}>
@@ -1589,7 +1598,7 @@ const EnhancedPortfolioDashboard = () => {
                         <td>
                           <div className="symbol-row">
                             <strong className="stock-symbol">{stock.symbol}</strong>
-                            {stock.instrument_type === 'ETF' && (
+                            {isFundLike(stock) && (
                               <span className="etf-badge" title="ETF — scored on momentum and news">ETF</span>
                             )}
                           </div>
@@ -1688,7 +1697,7 @@ const EnhancedPortfolioDashboard = () => {
                           {totalVal > 0 && (
                             <div
                               title={
-                                stock.instrument_type === 'ETF'
+                                isFundLike(stock)
                                   ? (wPct.toFixed(1) + '% of portfolio | ETF anchor | ' + wa.verdict + (stock.excess_return != null ? ' | alpha vs SPY: ' + fmtPct(stock.excess_return) : ''))
                                   : (wPct.toFixed(1) + '% of portfolio (' + (wa.fairShare != null ? wPct.toFixed(1) + '% held vs ' + wa.fairShare.toFixed(1) + '% fair share' : '') + ') | ' + wa.verdict + (wa.absCeiling ? ' | ceiling: ' + wa.absCeiling + '%' : ''))
                               }
