@@ -28,6 +28,12 @@ const logger       = require('../lib/logger');
 const quantEngine  = require('../lib/quant-engine');
 const earningsCtxLib = require('../lib/earnings-context');
 const ci = require('../lib/ci-report');
+const { PARAMS, applyWeights, coverageOf } = require('../lib/shared/params');
+const { scoreBand } = require('../lib/shared/score-band');
+const R = require('../lib/shared/returns');
+const { classifyInstrument, legacyInstrumentType } = require('../lib/shared/instrument');
+const { secGet, getCik } = require('../lib/shared/sec');
+const { sessionStatus, sessionDate } = require('../lib/market-calendar');
 
 const { createClient: createRedisClient }    = require('redis');
 const { createClient: createSupabaseClient } = require('@supabase/supabase-js');
@@ -35,48 +41,14 @@ const { createClient: createSupabaseClient } = require('@supabase/supabase-js');
 // ─── CONSTANTS ────────────────────────────────────────────────────────────────
 
 const SLEEP_BETWEEN_STOCKS_MS = 15000;
-const TODAY = new Date().toISOString().split('T')[0];
+const TODAY = sessionDate();   // New York session date
 const runIssues = [];   // problems collected for the end-of-run report
 let saveFailures = 0;   // Redis saves that failed: the run must NOT look successful if scores were calculated but not stored
 
-// ─── US MARKET HOLIDAY DETECTION — POLYGON UPCOMING HOLIDAYS ────────────────
-// F01 FIX: The previous implementation used /v1/marketstatus/now which returns
-// 'closed' after 4 PM ET on EVERY trading day — including the evening when our
-// EOD run fires (22:00 UTC = 5-6 PM ET). This caused the run to silently skip
-// on every normal trading day. Only weekends and pre-4PM calls would succeed.
-//
-// Correct approach: use /v1/marketstatus/upcoming to get the list of upcoming
-// market holidays, then check if TODAY's date appears in that list.
-// Also check if today is a weekend (Saturday/Sunday) — always closed.
-// This is date-based, not real-time-status-based, so it works at any hour.
-//
-// Result cached in Redis for 24h per date — one API call per calendar day.
-async function isMarketClosedToday(redisClient) {
-  const cacheKey = `market_holiday_${TODAY}`;
-  const cached   = await redisClient.get(cacheKey).catch(() => null);
-  if (cached !== null) return cached === '1';
-
-  const dayOfWeek = new Date(TODAY + 'T12:00:00Z').getUTCDay();
-  if (dayOfWeek === 0 || dayOfWeek === 6) {
-    await redisClient.set(cacheKey, '1', { EX: 86400 }).catch(() => {});
-    return true;
-  }
-
-  try {
-    const res = await axios.get(
-      `https://api.polygon.io/v1/marketstatus/upcoming?apiKey=${process.env.POLYGON_API_KEY}`,
-      { timeout: 6000 }
-    );
-    const holidays = res.data ?? [];
-    const isHoliday = holidays.some(h => h.date === TODAY && h.status === 'closed');
-    await redisClient.set(cacheKey, isHoliday ? '1' : '0', { EX: 86400 }).catch(() => {});
-    logger.info(`  Market holiday check: ${TODAY} = ${isHoliday ? 'HOLIDAY' : 'trading day'}`);
-    return isHoliday;
-  } catch (e) {
-    logger.warn(`Polygon upcoming holidays check failed: ${e.message} — assuming trading day`);
-    return false;
-  }
-}
+// ─── MARKET SESSION ──────────────────────────────────────────────────────────
+// One exchange-aware session service (lib/market-calendar.js) shared by every job. The run date is the NEW YORK session
+// date, not UTC, so a late cron can never stamp one day's close as the next day. An unknown calendar is reported, not
+// silently treated as "open" (see updateMarketData).
 
 // ─── SCORING PARAMETERS ──────────────────────────────────────────────────────
 // E6: All scoring thresholds in one place — tune here without hunting through calculateScore.
@@ -138,11 +110,10 @@ async function fetchInstrumentType(symbol, finnhubKey) {
       `https://finnhub.io/api/v1/stock/profile2?symbol=${symbol}&token=${finnhubKey}`,
       { timeout: 6000 }
     );
-    const type = res.data?.type || 'Common Stock';
-    const isFund = ['ETP', 'ETF', 'Closed-End Fund', 'REIT', 'Open-End Fund'].includes(type);
+    const type = res.data?.type || null;      // unknown stays unknown: classifyInstrument decides, never a default
     const result = {
+      lookupOk: true,
       raw:   type,
-      isETF: isFund,
       name:  res.data?.name   || null,
       industry: res.data?.finnhubIndustry || null,
       expenseRatio: res.data?.expenseRatio != null
@@ -152,8 +123,8 @@ async function fetchInstrumentType(symbol, finnhubKey) {
     _instrumentTypeCache[symbol] = result;
     return result;
   } catch (e) {
-    logger.warn(`Instrument type fetch failed for ${symbol}: ${e.message} — treating as stock`);
-    const fallback = { raw: 'Common Stock', isETF: false, name: null, expenseRatio: null };
+    logger.warn(`Instrument type fetch failed for ${symbol}: ${sanitizeMsg(e.message)} — type stays UNKNOWN unless a stored verified type exists`);
+    const fallback = { lookupOk: false, raw: null, name: null, industry: null, expenseRatio: null };
     _instrumentTypeCache[symbol] = fallback;
     return fallback;
   }
@@ -175,12 +146,13 @@ async function checkFmpIsEtf(symbol) {
       { timeout: 6000 }
     );
     const profile = res.data?.[0];
-    const isEtf = profile?.isEtf === true || profile?.isFund === true;
-    _fmpEtfCache[symbol] = isEtf;
-    return isEtf;
+    const out = { lookupOk: !!profile, isEtf: profile?.isEtf === true, isFund: profile?.isFund === true };
+    _fmpEtfCache[symbol] = out;
+    return out;
   } catch (e) {
-    _fmpEtfCache[symbol] = false;
-    return false;
+    const out = { lookupOk: false, isEtf: null, isFund: null };
+    _fmpEtfCache[symbol] = out;
+    return out;
   }
 }
 
@@ -388,7 +360,9 @@ class PriceAnalyzer {
           roic:          (m.roicTTM || m.roiAnnual || 0) / 100,
           fcfMargin:     fcfMarginRaw,
           fcfMarginKnown,
-          debtToEquity:  m['longTermDebt/equityAnnual'] || m['totalDebt/totalEquityAnnual'] || 0,
+          // Same precedence as the multibagger screen (total first). A missing value is null, never 0 (0 would read as "no debt").
+          debtToEquity:  typeof m['totalDebt/totalEquityAnnual'] === 'number' ? m['totalDebt/totalEquityAnnual']
+                       : typeof m['longTermDebt/equityAnnual'] === 'number' ? m['longTermDebt/equityAnnual'] : null,
           revenueGrowth,
           revenueGrowth3Y,
           revenueGrowthYoY,
@@ -623,6 +597,7 @@ class PriceAnalyzer {
 
   calculateScore(priceData, fundamentals, technicals, ratings, analyzedNews, insiderData, capexException = false, newsScoreOverride = null, isETF = false, expenseRatio = null, recent8K = null) {
     let fundScore = 5, techScore = 5, ratingScore = 5, newsScore = 5, insiderScore = 5;
+    const _missing = [];   // components whose value is an assumed neutral because the input was unavailable (shown, never hidden)
     let adjFcfMargin = null;
 
     if (fundamentals) {
@@ -670,7 +645,10 @@ class PriceAnalyzer {
       //   (B) Negative equity: liabilities > assets → financial distress → score 2
       // The old code gave score=10 for BOTH, masking real distress signals.
       let deS;
-      if (fundamentals.debtToEquity < 0) {
+      if (fundamentals.debtToEquity == null) {
+        deS = 5;                       // missing, not zero debt: neutral for this component only, and listed in score_breakdown.missing
+        _missing.push('debt_equity');
+      } else if (fundamentals.debtToEquity < 0) {
         const _cashM = fundamentals._raw?.cashM      ?? 0;
         const _debtM = fundamentals._raw?.totalDebtM ?? 0;
         const _isNetCash   = _cashM > _debtM && _cashM > 0;
@@ -910,13 +888,28 @@ class PriceAnalyzer {
       }
     }
 
+    // Which components rest on real data (used for coverage and the missing list)
+    const _hasNewsInput = newsScoreOverride !== null && newsScoreOverride !== undefined && !Number.isNaN(newsScoreOverride);
+    const _present = {
+      fund:    !isETF && !!fundamentals,
+      tech:    !!(technicals && priceData?.price),
+      rating:  !!ratings && ((ratings.strongBuy || 0) + (ratings.buy || 0) + (ratings.hold || 0) + (ratings.sell || 0) + (ratings.strongSell || 0)) > 0,
+      news:    _hasNewsInput || (analyzedNews?.length > 0),
+      insider: !!insiderData,
+    };
+
+    // Weights come from src/shared/params.json (scoringProfiles); the profile and weights used are stored with the score so the
+    // intraday news job re-weights with exactly what built this number.
+    let profile;
+    if (isETF) profile = (ratings === null || ratings === undefined) ? 'etf_no_ratings' : 'etf_with_ratings';
+    else       profile = insiderData === null ? 'stock_no_insider' : 'stock_with_insider';
+    const _weights = PARAMS.scoringProfiles[profile];
+    for (const k of Object.keys(_weights)) if (!_present[k] && !_missing.includes(k)) _missing.push(k);
+    const _coverage = coverageOf(_weights, _present);
+
     let finalScore;
     if (isETF) {
-      if (ratings === null || ratings === undefined) {
-        finalScore = (techScore * 0.65) + (newsScore * 0.35);
-      } else {
-        finalScore = (techScore * 0.50) + (newsScore * 0.30) + (ratingScore * 0.20);
-      }
+      finalScore = applyWeights(profile, { fund: fundScore, tech: techScore, news: newsScore, rating: ratingScore, insider: insiderScore });
       const er = typeof expenseRatio === 'number' ? expenseRatio : null;
       if (er != null) {
         const erPenalty = er < 0.10 ? 0.0
@@ -927,14 +920,7 @@ class PriceAnalyzer {
         finalScore = Math.max(0, finalScore - erPenalty);
       }
     } else {
-      if (insiderData === null) {
-        finalScore = (fundScore * 0.60) + (ratingScore * 0.15) + (techScore * 0.15) + (newsScore * 0.10);
-      } else {
-        // F-002 FIX: corrected comment — actual weights already sum to 1.00, not 0.90.
-        // Fund 60% (quality + valuation adj + moat blend) | Insider 15% | Rating 10% | Tech 8% | News 7%
-        // Weights: 0.60+0.15+0.10+0.08+0.07 = 1.00 ✓
-        finalScore = (fundScore * 0.60) + (insiderScore * 0.15) + (ratingScore * 0.10) + (techScore * 0.08) + (newsScore * 0.07);
-      }
+      finalScore = applyWeights(profile, { fund: fundScore, tech: techScore, news: newsScore, rating: ratingScore, insider: insiderScore });
     }
     const _finalTotal = _8kCriticalOverride ? 0 : Math.max(0, Math.min(10, finalScore));
 
@@ -947,17 +933,15 @@ class PriceAnalyzer {
       insider:             insiderScore,
       _adjFcfMargin:       adjFcfMargin,
       _8kCriticalOverride,
+      profile,
+      weights:             { ..._weights },
+      coverage:            _coverage,
+      missing:             _missing,
     };
   }
 
   getSignal(score, marketRegime = 'NORMAL') {
-    const buyThreshold       = marketRegime === 'BEAR' ? 8.0 : marketRegime === 'STRESSED' ? 7.8 : 7.5;
-    const strongBuyThreshold = marketRegime === 'BEAR' ? 9.0 : 8.5;
-    if (score >= strongBuyThreshold) return 'STRONG_BUY';
-    if (score >= buyThreshold)       return 'BUY';
-    if (score >= 4.5)                return 'HOLD';
-    if (score >= 3.5)                return 'REDUCE';
-    return 'SELL';
+    return scoreBand(score, marketRegime);   // the one banding function (lib/shared/score-band.js), regime-aware
   }
 }
 
@@ -966,38 +950,17 @@ class PriceAnalyzer {
 const _cikCache = {};
 
 async function getEdgarCIK(symbol) {
+  // Shared SEC client: one ticker->CIK download per process (24h Redis copy), real contact in the User-Agent, throttled.
   if (_cikCache[symbol]) return _cikCache[symbol];
-
-  // W8: Check Redis before fetching 8MB company_tickers.json from SEC.
-  // CIKs change rarely — 24h TTL is safe. Eliminates the large download on every cold start.
   try {
-    const rc = await getRedisClient();
-    if (rc) {
-      const cached = await rc.get(`edgar_cik_${symbol.toUpperCase()}`).catch(() => null);
-      if (cached) { _cikCache[symbol] = cached; return cached; }
-    }
-  } catch (e) { /* cache miss */ }
-
-  try {
-    const res = await axios.get(
-      'https://www.sec.gov/files/company_tickers.json',
-      { timeout: 8000, headers: { 'User-Agent': 'PortfolioDashboard contact@portfolio.local' } }
-    );
-    const entries = Object.values(res.data);
-    const match   = entries.find(e => e.ticker?.toUpperCase() === symbol.toUpperCase());
-    if (match) {
-      const cik = String(match.cik_str).padStart(10, '0');
-      _cikCache[symbol] = cik;
-      try {
-        const rc = await getRedisClient();
-        if (rc) await rc.set(`edgar_cik_${symbol.toUpperCase()}`, cik, { EX: 86400 }).catch(() => {});
-      } catch (e) { /* non-critical */ }
-      return cik;
-    }
+    const rc = await getRedisClient().catch(() => null);
+    const cik = await getCik(symbol, { redis: rc });
+    if (cik) _cikCache[symbol] = cik;
+    return cik;
   } catch (e) {
     logger.warn(sanitizeMsg(`EDGAR CIK lookup failed for ${symbol}: ${e.message}`));
+    return null;
   }
-  return null;
 }
 
 async function fetchSECStockBasedComp(symbol) {
@@ -1005,10 +968,7 @@ async function fetchSECStockBasedComp(symbol) {
     const cik = await getEdgarCIK(symbol);
     if (!cik) return null;
 
-    const res = await axios.get(
-      `https://data.sec.gov/api/xbrl/companyconcept/CIK${cik}/us-gaap/ShareBasedCompensation.json`,
-      { timeout: 10000, headers: { 'User-Agent': 'PortfolioDashboard contact@portfolio.local' } }
-    );
+    const res = await secGet(`https://data.sec.gov/api/xbrl/companyconcept/CIK${cik}/us-gaap/ShareBasedCompensation.json`, { timeout: 10000 });
 
     const units = res.data?.units?.USD;
     if (!units?.length) return null;
@@ -1038,10 +998,7 @@ async function detectAccountingStandard(symbol) {
   try {
     const cik = await getEdgarCIK(symbol);
     if (!cik) return 'UNKNOWN';
-    const res = await axios.get(
-      `https://data.sec.gov/api/xbrl/companyfacts/CIK${cik}.json`,
-      { timeout: 10000, headers: { 'User-Agent': 'PortfolioDashboard contact@portfolio.local' } }
-    );
+    const res = await secGet(`https://data.sec.gov/api/xbrl/companyfacts/CIK${cik}.json`, { timeout: 10000 });
     const facts = res.data?.facts ?? {};
     const std = facts['ifrs-full'] ? 'IFRS'
               : facts['us-gaap']   ? 'US-GAAP'
@@ -1125,10 +1082,7 @@ async function fetchRecent8K(symbol, instrumentIsADR = false) {
     const cik = await getEdgarCIK(symbol);
     if (!cik) return null;
 
-    const res = await axios.get(
-      `https://data.sec.gov/submissions/CIK${cik}.json`,
-      { timeout: 10000, headers: { 'User-Agent': 'PortfolioDashboard contact@portfolio.local' } }
-    );
+    const res = await secGet(`https://data.sec.gov/submissions/CIK${cik}.json`, { timeout: 10000 });
 
     const filings = res.data?.filings?.recent;
     if (!filings?.form?.length) return null;
@@ -1272,6 +1226,12 @@ async function writeSupabaseQuarterlyFundamentals(symbol, fundamentals, secCapex
 }
 
 async function writeSupabaseRegimeFlags({ symbol, w1, w2, w3, w4, beta, excessReturn, regimeStatus, action, springDays, capexException, qualityScore, rsi }) {
+  // A regime row without a real beta and excess return would carry a made-up 1.0 / 0 into the correlation insights
+  // (which average excess_return_pct). Not enough aligned history: no row, and the run says so.
+  if (!Number.isFinite(beta) || !Number.isFinite(excessReturn) || !regimeStatus) {
+    logger.warn(`  regime_flags not written for ${symbol}: beta/excess return unavailable (insufficient aligned history)`);
+    return;
+  }
   try {
     await rpcWithRetry(
       () => supabase.rpc('upsert_regime_flags', {
@@ -1281,9 +1241,9 @@ async function writeSupabaseRegimeFlags({ symbol, w1, w2, w3, w4, beta, excessRe
         p_w2_confirmed:      w2             ?? false,
         p_w3_confirmed:      w3             ?? false,
         p_w4_confirmed:      w4             ?? false,
-        p_beta_63d:          beta           ?? 1.0,
-        p_excess_return_pct: excessReturn   ?? 0,
-        p_regime_status:     regimeStatus   ?? 'MARKET_NOISE',
+        p_beta_63d:          beta,
+        p_excess_return_pct: excessReturn,
+        p_regime_status:     regimeStatus,
         p_action:            action         ?? 'HOLD',
         p_spring_days:       springDays     ?? 0,
         p_capex_exception:   capexException ?? false,
@@ -1314,7 +1274,7 @@ function appendCsvRow(csvPath, symbol, scoreObj, priceData, spyPrice, regimeStat
     priceData?.price ?? 0, spyPrice ?? 0,
     scoreObj.fund.toFixed(2), scoreObj.tech.toFixed(2),
     scoreObj.rating.toFixed(2), scoreObj.news.toFixed(2), scoreObj.insider.toFixed(2),
-    (beta ?? 1).toFixed(4), (excessReturn ?? 0).toFixed(4),
+    Number.isFinite(beta) ? beta.toFixed(4) : '', Number.isFinite(excessReturn) ? excessReturn.toFixed(4) : '',
     w1 ? 1 : 0, w2 ? 1 : 0, w3 ? 1 : 0, w4 ? 1 : 0,
     springDays ?? 0, capexException ? 1 : 0,
     sharpDrop ? 1 : 0, (scoreDelta ?? 0).toFixed(2)
@@ -1325,11 +1285,7 @@ function appendCsvRow(csvPath, symbol, scoreObj, priceData, spyPrice, regimeStat
 // BUG-002 FIX: return null (not 0) when history is insufficient — consistent with computeNdReturn.
 // A silent 0 pushes spyReturn21d to 0 → marketRegime forced to NORMAL when SPY data is missing.
 function compute21dReturn(historyAsc) {
-  if (!historyAsc || historyAsc.length < 22) return null;
-  const recent = historyAsc[historyAsc.length - 1].c;
-  const prior  = historyAsc[historyAsc.length - 22].c;
-  if (!prior) return null;
-  return ((recent - prior) / prior) * 100;
+  return R.nBarReturnPct(historyAsc, 21);   // shared: null (never 0) when history is too short
 }
 
 /**
@@ -1339,11 +1295,7 @@ function compute21dReturn(historyAsc) {
  * never fired. This function takes the full history and indexes correctly.
  */
 function computeNdReturn(historyAsc, n) {
-  if (!historyAsc || historyAsc.length < n + 1) return null;
-  const recent = historyAsc[historyAsc.length - 1].c;
-  const prior  = historyAsc[historyAsc.length - 1 - n].c;
-  if (!prior) return null;
-  return ((recent - prior) / prior) * 100;
+  return R.nBarReturnPct(historyAsc, n);
 }
 
 function computeMaxDrawdown(historyAsc) {
@@ -1360,14 +1312,11 @@ function computeMaxDrawdown(historyAsc) {
 }
 
 async function getPreviousSpringDays(symbol) {
-  const yesterday = new Date();
-  yesterday.setDate(yesterday.getDate() - 1);
-  const yDate = yesterday.toISOString().split('T')[0];
   const { data } = await supabase
     .from('regime_flags')
     .select('spring_days, action')
     .eq('symbol', symbol)
-    .lte('date', yDate)
+    .lt('date', TODAY)    // the previous session row (never today's, so a same-day re-run cannot count a spring day twice)
     .order('date', { ascending: false })
     .limit(1);
   if (!data?.length) return 0;
@@ -1421,22 +1370,22 @@ async function updateMarketData() {
     logger.info(`║     Date: ${TODAY}                                   ║`);
     logger.info('╚════════════════════════════════════════════════════════════╝');
 
-    const _isManualRun = process.env.FORCE_RUN === 'true';
-    // Shared, BOUNDED client. (This used to be a separate client with node-redis' default retry-forever policy, so a dead Redis
-    // hung the whole job for up to 90 minutes instead of failing it.) null = Redis down: skip the holiday cache, and the portfolio
-    // read below then fails the run loudly.
+    // Shared, BOUNDED client (a dead Redis must fail the job, not hang it). null = Redis down: the session lookup skips its
+    // cache, and the portfolio read below then fails the run loudly.
     const _holidayRedis = await getRedisClient();
-    let _marketClosed = false;
-    if (_holidayRedis) _marketClosed = await isMarketClosedToday(_holidayRedis);
-
-    if (_marketClosed && !_isManualRun) {
-      logger.info(`\n🏖️  Market closed today (${TODAY}) — confirmed via Polygon.`);
-      logger.info('   Skipping EOD updates. News-only runs are unaffected.');
+    const session = await sessionStatus({ redisClient: _holidayRedis, log: m => logger.info(m) });
+    if (session.state === 'CLOSED') {
+      logger.info(`\n🏖️  Market closed (${session.date}: ${session.reason}). Skipping EOD updates. News-only runs are unaffected.`);
       process.exit(0);
     }
-    if (_marketClosed && _isManualRun) {
-      logger.info(`\n⚡ Market closed today but FORCE_RUN=true — proceeding with manual run.`);
+    if (session.state === 'SESSION_NOT_COMPLETE') {
+      logger.warn(`\n⏳ ${session.date}: ${session.reason}. Not writing a partial-day close. Re-run after the close (or use FORCE_RUN).`);
+      process.exit(0);
     }
+    if (session.state === 'CALENDAR_UNKNOWN') {
+      runIssues.push(`Market calendar unavailable (${session.reason}): ran as if open. Check that today was a trading day.`);
+    }
+    if (session.reason === 'FORCE_RUN') logger.info('\n⚡ FORCE_RUN=true: manual run, market-session gate bypassed.');
 
     const portfolio = await storage.getPortfolio();
     const stocks    = portfolio.stocks || [];
@@ -1469,8 +1418,8 @@ async function updateMarketData() {
       if (dd < spyMaxDD21d) spyMaxDD21d = dd;
     }
     const spyWorstSignal = Math.min(spyReturn21d, spyMaxDD21d);
-    const marketRegime = spyWorstSignal > -3 ? 'NORMAL'
-                       : spyWorstSignal > -8 ? 'STRESSED'
+    const marketRegime = spyWorstSignal > PARAMS.marketRegime.stressedBelow ? 'NORMAL'
+                       : spyWorstSignal > PARAMS.marketRegime.bearBelow ? 'STRESSED'
                        : 'BEAR';
     logger.info(`  SPY 21d return: ${spyReturn21d.toFixed(2)}% | 21d MaxDD: ${spyMaxDD21d.toFixed(2)}% | Market Regime: ${marketRegime}`);
 
@@ -1535,18 +1484,32 @@ async function updateMarketData() {
         const instrumentProfile   = await fetchInstrumentType(stock.symbol, process.env.FINNHUB_API_KEY);
         const profileExpenseRatio = instrumentProfile.expenseRatio;
 
-        let fmpIsEtf = false;
-        if (!instrumentProfile.isETF && stock.type !== 'ETF') {
-          fmpIsEtf = await checkFmpIsEtf(stock.symbol);
+        // One taxonomy for the whole system (lib/shared/instrument.js). FMP is only a second opinion on a Finnhub
+        // "Common Stock" (some funds are filed that way); a failed lookup leaves the type UNKNOWN, never "stock".
+        const fmpCheck = (instrumentProfile.raw === 'Common Stock' || instrumentProfile.raw == null) ? await checkFmpIsEtf(stock.symbol)
+                       : { lookupOk: null, isEtf: null, isFund: null };
+        const classification = classifyInstrument({
+          finnhubType: instrumentProfile.raw, fmpIsEtf: fmpCheck.isEtf, fmpIsFund: fmpCheck.isFund,
+          lookupOk: instrumentProfile.lookupOk, manualType: stock.type,
+        });
+        if (classification.flags.length) logger.warn(`  ⚠️ Instrument ${stock.symbol}: ${classification.type} (${classification.verified}) flags: ${classification.flags.join(', ')}`);
+
+        if (classification.scoringPath === 'BLOCKED') {
+          // Type not verified: scoring it as a company or a fund would be a guess. Keep the last record, refresh price only.
+          runIssues.push(`${stock.symbol}: instrument type could not be verified, not scored`);
+          const _pb = await analyzer.fetchPrice(stock.symbol);
+          await storage.updateStock(stock.symbol, {
+            current_price: _pb?.price ?? stock.current_price ?? null, change_percent: _pb?.changePercent ?? stock.change_percent ?? null,
+            instrument_class: classification.type, scoring_path: classification.scoringPath, instrument_verified: classification.verified,
+            instrument_flags: classification.flags, instrument_type: 'Unknown',
+          });
+          await sleep(SLEEP_BETWEEN_STOCKS_MS);
+          continue;
         }
 
-        const instrumentIsETF = (
-          instrumentProfile.isETF ||
-          fmpIsEtf              ||
-          stock.type === 'ETF'
-        );
-        const instrumentIsADR = !instrumentIsETF && instrumentProfile.raw === 'DR';
-        const instrumentTypeName = instrumentIsETF ? 'ETF' : instrumentProfile.raw;
+        const instrumentIsETF = classification.scoringPath === 'FUND_TECH_NEWS';   // fund path: ETFs, REITs, other funds
+        const instrumentIsADR = classification.type === 'ADR';
+        const instrumentTypeName = instrumentIsETF ? classification.type : (instrumentProfile.raw || classification.type);
 
         let accountingStandard = 'US-GAAP';
         if (instrumentIsADR) {
@@ -1591,7 +1554,7 @@ async function updateMarketData() {
 
         // E7/F07 FIX: fetchFilingSentiment was called AFTER Promise.all, adding ~2s serial latency
         // per stock (2 sequential Finnhub calls). Moved into the parallel block — saves ~36s per run.
-        const [priceData, fundamentals, technicals, ratings, insiderData, secCapex, sbcMillions, recent8K, filingSentiment] = await Promise.all([
+        let [priceData, fundamentals, technicals, ratings, insiderData, secCapex, sbcMillions, recent8K, filingSentiment] = await Promise.all([
           analyzer.fetchPrice(stock.symbol),
           instrumentIsETF ? Promise.resolve(null) : analyzer.fetchFundamentals(stock.symbol),
           analyzer.fetchTechnicals(stock.symbol),
@@ -1599,7 +1562,7 @@ async function updateMarketData() {
           instrumentIsETF ? Promise.resolve(null) : fetchInsiderCached(stock.symbol, storage),
           instrumentIsETF ? Promise.resolve(null) : (typeof quantEngine.fetchSECCashFlow === 'function' ? quantEngine.fetchSECCashFlow(stock.symbol) : Promise.resolve(null)),
           instrumentIsETF ? Promise.resolve(null) : fetchSECStockBasedComp(stock.symbol),
-          instrumentIsETF ? Promise.resolve(null) : fetchRecent8K(stock.symbol, instrumentProfile.raw === 'DR'),
+          instrumentIsETF ? Promise.resolve(null) : fetchRecent8K(stock.symbol, instrumentIsADR),
           instrumentIsETF ? Promise.resolve(null) : fetchFilingSentiment(stock.symbol),
         ]);
 
@@ -1609,6 +1572,20 @@ async function updateMarketData() {
           runIssues.push(`${stock.symbol}: fundamentals unavailable, score and history NOT updated (last good record kept)`);
           logger.error(`  ⛔ ${stock.symbol}: fundamentals fetch failed, keeping the last good score and not writing history`);
           await storage.updateStock(stock.symbol, { current_price: priceData?.price ?? stock.current_price, change_percent: priceData?.changePercent ?? stock.change_percent });
+          await sleep(SLEEP_BETWEEN_STOCKS_MS);
+          continue;
+        }
+
+        // Same rule for price history (technicals): a failed Polygon fetch used to become a neutral trend score of 5 and a 0 price,
+        // and that row then fed the W1-W4 cascade and the correlation matrix. If the quote failed but the close is known, use the close.
+        if (!priceData?.price && technicals?.historyDesc?.length >= 2) {
+          const c0 = technicals.historyDesc[0].c, c1 = technicals.historyDesc[1].c;
+          if (c0 > 0 && c1 > 0) priceData = { price: c0, changePercent: ((c0 - c1) / c1) * 100, _source: 'polygon_close' };
+        }
+        if (!technicals || !(priceData?.price > 0)) {
+          runIssues.push(`${stock.symbol}: ${!technicals ? 'price history (technicals)' : 'price'} unavailable, score and history NOT updated (last good record kept)`);
+          logger.error(`  ⛔ ${stock.symbol}: ${!technicals ? 'technicals' : 'price'} fetch failed, keeping the last good score and not writing history`);
+          await storage.updateStock(stock.symbol, { current_price: priceData?.price ?? stock.current_price ?? null, change_percent: priceData?.changePercent ?? stock.change_percent ?? null });
           await sleep(SLEEP_BETWEEN_STOCKS_MS);
           continue;
         }
@@ -1650,14 +1627,23 @@ async function updateMarketData() {
             const _parse = raw => { try { return raw ? JSON.parse(raw) : null; } catch { return null; } };
             const _surprises = _rc ? _parse(await _rc.get(`earnings_surprise_${stock.symbol}`).catch(() => null)) : null;
             const _event     = _rc ? _parse(await _rc.get(`earnings_event_${stock.symbol}`).catch(() => null))    : null;
+            // "Priced for perfection" must mean the same thing here and in the multibagger screen. The screen's own expected growth
+            // (forward consensus based) is used when a fresh, non-stale result exists; otherwise trailing 3Y revenue growth stands in.
+            let _g0 = fundamentals?.revenueGrowth3Y, _g0Source = 'revenue_3y';
+            try {
+              const _mb = _rc ? _parse(await _rc.get('multibagger_screen').catch(() => null)) : null;
+              const _r = _mb?.portfolio?.[stock.symbol];
+              if (_r && !_r.stale && typeof _r.growth?.g0 === 'number' && Date.now() - Date.parse(_r.asOf) < 30 * 86400000) { _g0 = _r.growth.g0; _g0Source = 'multibagger_g0'; }
+            } catch (_) { /* optional */ }
             earningsCtx = earningsCtxLib.assessEarningsContext({
               surprises: _surprises, event: _event,
               highExpectations: earningsCtxLib.isHighExpectation({
                 forwardPE:   fundamentals?.forwardPE,
                 hypergrowth: fundamentals?._hypergrowthMode === true,
-                g0:          fundamentals?.revenueGrowth3Y,
+                g0:          _g0,
               }),
             });
+            earningsCtx.g0Source = _g0Source;
             if (!scoreObj._8kCriticalOverride && earningsCtx.compositePoints) {
               const _before = scoreObj.total;
               scoreObj.total = Math.max(0, Math.min(10, scoreObj.total + earningsCtx.compositePoints));
@@ -1697,17 +1683,18 @@ async function updateMarketData() {
         if (sbcMillions != null) logger.info(`  💸 SBC: $${sbcMillions.toFixed(1)}M | as % mktcap: ${((fundamentals?.sbcToMarketCap ?? 0)*100).toFixed(2)}%`);
         if (recent8K) logger.info(`  📋 ${recent8K.item === '6-K' ? '6-K' : '8-K'}${recent8K.isAmendment ? '/A' : ''}: ${recent8K.icon} ${recent8K.label} (${recent8K.filedDate}, ${(recent8K.daysOld ?? 0).toFixed(0)}d old) — ${recent8K.hint}${recent8K.scoreAdj ? ` [adj ${recent8K.scoreAdj >= 0 ? '+' : ''}${recent8K.scoreAdj}]` : ''}`);
 
-        let beta = 1.0, excessReturn = 0, noiseDecay = 'INSUFFICIENT_DATA';
+        // Unknown stays null: a default beta of 1.0 or excess of 0 would be a made-up observation feeding regime and ADD logic.
+        let beta = null, excessReturn = null, noiseDecay = 'INSUFFICIENT_DATA';
         let regimeStatus = 'HOLD', action = 'HOLD';
         let springSignal = false, springDays = 0, addSignal = false;
         let w1 = false, w2 = false, w3 = false, w4 = false;
         let sharpDrop = false, scoreDelta = 0;
 
         if (technicals && spyTechnicals) {
-          beta = quantEngine.calculateBeta(technicals.historyAsc, spyTechnicals.historyAsc);
-          // BUG-002: compute21dReturn now returns null for insufficient history.
-          // Stock-level null → 0 is acceptable (stock may be new/thin data); SPY null is fatal (aborted above).
-          const stockReturn21d = compute21dReturn(technicals.historyAsc) ?? 0;
+          const betaInfo = quantEngine.calculateBetaDetailed(technicals.historyAsc, spyTechnicals.historyAsc);   // date-aligned
+          beta = betaInfo.beta;
+          if (betaInfo.state !== 'OK') logger.warn(`  ⚠️ Beta unavailable (${betaInfo.state}, ${betaInfo.n} aligned returns): regime stays INSUFFICIENT_DATA`);
+          const stockReturn21d = compute21dReturn(technicals.historyAsc);   // null if history is short
           excessReturn = quantEngine.calculateExcessReturn(stockReturn21d, beta, spyReturn21d);
           noiseDecay = quantEngine.classifyRegime(excessReturn);
 
@@ -1764,12 +1751,11 @@ async function updateMarketData() {
           const prevSpringDays = await getPreviousSpringDays(stock.symbol);
           const excessReturn7d = computeNdReturn(technicals.historyAsc, 7);
 
-          // B13: guard — null means < 8 bars of history, spring signal is unreliable
-          // B01-ZB: spring required excessReturn > 0, blocking genuine dip scenarios.
-          // A beaten-down quality stock has NEGATIVE short-term excess return — that's the point.
-          // Allow up to -8% underperformance. Quality threshold lowered for hypergrowth/high-moat.
-          const _springQualThreshold = (fundamentals?._hypergrowthMode || (fundamentals?._moatScore ?? 0) > 6.5)
-            ? 6.0 : 7.0;
+          // Null means < 8 bars of history: the spring signal is unreliable, so it cannot fire.
+          // A beaten-down quality stock has a NEGATIVE short-term excess return (that is the point of a spring), so a dip down to
+          // params.spring.minExcess7d is allowed. The quality bar is ONE number (params.spring.minQuality, enforced in
+          // quant-engine.evaluateSpring). The old 6.0/7.0 pre-gate here was dead code (the engine always required > 7.5).
+          const _springQualThreshold = PARAMS.spring.minQuality;
           const _springExcessAdj = excessReturn7d;
           // S-001 FIX: removed Math.max(0.001) — the B01-ZB fix allows negative excess returns
           // for spring detection, but the clamp silently converted them to near-zero positive,
@@ -1820,7 +1806,7 @@ async function updateMarketData() {
           }
         }
 
-        logger.info(`  🧠 Regime: ${noiseDecay} | Action: ${action} | Beta: ${beta.toFixed(2)} | Excess21d: ${excessReturn.toFixed(2)}%`);
+        logger.info(`  🧠 Regime: ${noiseDecay} | Action: ${action} | Beta: ${beta == null ? 'n/a' : beta.toFixed(2)} | Excess21d: ${excessReturn == null ? 'n/a' : excessReturn.toFixed(2) + '%'}`);
         logger.info(`  📈 Cascade: W1=${w1} W2=${w2} W3=${w3} W4=${w4} | Spring: ${springDays}d`);
 
         await writeSupabaseDailyMetrics(stock.symbol, scoreObj, priceData ?? (stock.current_price > 0 ? { price: stock.current_price } : null), technicals, spyPrice, action);
@@ -1850,13 +1836,19 @@ async function updateMarketData() {
           // marketRegime?.regime was always undefined → ?? 'NORMAL' always fired.
           // classic_signal never adjusted for BEAR/STRESSED conditions.
           classic_signal:  analyzer.getSignal(scoreObj.total, marketRegime ?? 'NORMAL'),
-          instrument_type:       instrumentIsETF ? 'ETF' : (instrumentIsADR ? 'ADR' : 'Stock'),
+          instrument_type:       legacyInstrumentType(classification),   // 'ETF' for every fund-path security, so older readers keep working
+          instrument_class:      classification.type,
+          scoring_path:          classification.scoringPath,
+          instrument_verified:   classification.verified,
+          instrument_flags:      classification.flags,
           expense_ratio:         profileExpenseRatio ?? null,
           accounting_standard:   accountingStandard,
           is_foreign_filer:      instrumentIsADR,
           current_price:   priceData?.price        ?? stock.current_price,
           change_percent:  priceData?.changePercent ?? stock.change_percent,
-          score_breakdown: scoreObj,
+          score_breakdown: scoreObj,   // includes profile, weights, coverage and missing: the intraday news job re-weights from these
+          score_coverage:  scoreObj.coverage ?? null,
+          score_missing:   scoreObj.missing ?? [],
           regime:          noiseDecay,
           excess_return:   excessReturn,
           beta,
