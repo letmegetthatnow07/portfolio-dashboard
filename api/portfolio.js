@@ -49,9 +49,10 @@ export default async function handler(req, res) {
       holds: stocks.filter(s => s.signal === 'HOLD').length,
       reduces: stocks.filter(s => s.signal === 'REDUCE').length,
       sells: stocks.filter(s => s.signal === 'SELL').length,
-      averageScore: stocks.length > 0
-        ? (stocks.reduce((sum, s) => sum + (s.latest_score || 0), 0) / stocks.length).toFixed(2)
-        : 0
+      // average over scored holdings only: a not-yet-scored position is missing, not a zero
+      averageScore: stocks.filter(s => typeof s.latest_score === 'number').length > 0
+        ? (stocks.reduce((sum, s) => sum + (typeof s.latest_score === 'number' ? s.latest_score : 0), 0) / stocks.filter(s => typeof s.latest_score === 'number').length).toFixed(2)
+        : null
     };
 
     return res.status(200).json({
