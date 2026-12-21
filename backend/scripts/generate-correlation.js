@@ -55,7 +55,9 @@ const supabase = createSupabaseClient(
 );
 
 // FIX-I: any single-day move larger than this is treated as a split / bad print, not a return.
-const SPLIT_GUARD_ABS = 0.40;
+const { PARAMS } = require('../lib/shared/params');
+const { looksLikeSplit } = require('../lib/shared/returns');   // split-aware guard shared with the rest of the system
+const SPLIT_GUARD_ABS = PARAMS.splitGuard.minAbsMove;
 
 // ── Normalise any date string to ISO YYYY-MM-DD ──────────────────────────────
 // Handles: "2/18/2025", "02/18/2025", "2025-02-18"
@@ -136,8 +138,8 @@ async function fetchAllDailyPrices(symbols, sinceISO) {
 
     const { data, error } = await q;
     if (error) {
-      console.warn(`⚠ Supabase page ${from}-${from + PAGE - 1} failed: ${error.message}`);
-      break;
+      // A partial read would silently produce a matrix on missing days. Fail the run; the dashboard keeps the last good matrix.
+      throw new Error(`Supabase page ${from}-${from + PAGE - 1} failed: ${error.message}`);
     }
     if (!data || !data.length) break;
     all.push(...data);
@@ -294,8 +296,8 @@ async function runCorrelationEngine() {
           const ret2 = (p2t - p2p) / p2p;
 
           // FIX-I: split / bad-print guard
-          if (Math.abs(ret1) > SPLIT_GUARD_ABS) { splitSkips[t1] = (splitSkips[t1] || 0) + 1; continue; }
-          if (Math.abs(ret2) > SPLIT_GUARD_ABS) { splitSkips[t2] = (splitSkips[t2] || 0) + 1; continue; }
+          if (looksLikeSplit(ret1)) { splitSkips[t1] = (splitSkips[t1] || 0) + 1; continue; }
+          if (looksLikeSplit(ret2)) { splitSkips[t2] = (splitSkips[t2] || 0) + 1; continue; }
 
           r1.push(ret1);
           r2.push(ret2);
