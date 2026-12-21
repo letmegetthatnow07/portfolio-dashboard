@@ -59,6 +59,9 @@ concurrency:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  # The SEC asks for a monitored contact in the User-Agent. Add a repository secret SEC_CONTACT_EMAIL (your real email).
+  # Every SEC request in the system goes through backend/lib/shared/sec.js, which reads this.
+  SEC_CONTACT_EMAIL: ${{ secrets.SEC_CONTACT_EMAIL }}
 
 jobs:
 
@@ -79,6 +82,11 @@ jobs:
       - name: Install backend dependencies
         working-directory: backend
         run: npm install
+
+      # 0. Tests first: if a rule drifted between two files, the nightly run stops BEFORE it writes anything.
+      - name: Run tests
+        working-directory: backend
+        run: npm test
 
       # 1. Earnings numbers first: the daily engine below consumes them.
       - name: Run Earnings Event Analyser
