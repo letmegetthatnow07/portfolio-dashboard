@@ -11,7 +11,7 @@
     "earnings-event": "node scripts/earnings-event.js",
     "filing-narrative": "node scripts/filing-narrative.js",
     "multibagger": "node scripts/multibagger-screen.js",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "node tests/run-all.js"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.39.0",
