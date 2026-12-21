@@ -60,8 +60,9 @@ export default async function handler(req, res) {
         entry.name = result.name || entry.name;
         await client.set('watchlist', JSON.stringify(wl));
         await client.set(mb.KEY, JSON.stringify(blob));
-        { const store = await loadStore(); if (store) await store.saveResults([{ result, source: 'watchlist' }]); }   // permanent history; never throws
-        return res.status(200).json({ entry, result });
+        let history = { saved: 0, error: 'history store unavailable' };
+        { const store = await loadStore(); if (store) history = await store.saveResults([{ result, source: 'watchlist' }]); }   // permanent history; never throws
+        return res.status(200).json({ entry, result, history });
       }
 
       // add
