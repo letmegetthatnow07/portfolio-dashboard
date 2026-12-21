@@ -28,3 +28,11 @@ yarn-error.log*
 *.njsproj
 *.sln
 *.sw?
+
+# Backend (never commit dependencies, logs or secrets)
+backend/node_modules/
+backend/logs/*
+!backend/logs/.gitkeep
+backend/.env
+.env
+*.bak
