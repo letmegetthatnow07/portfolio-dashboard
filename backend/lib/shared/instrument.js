@@ -44,4 +44,24 @@ function classifyInstrument({ finnhubType = null, fmpIsEtf = null, fmpIsFund = n
   return { type, scoringPath, verified, isFundLike: scoringPath === 'FUND_TECH_NEWS', flags };
 }
 
-module.exports = { classifyInstrument, FUND_TYPES, OTHER_FUND_TYPES };
+/**
+ * Legacy value every older reader understands: 'ETF' for anything on the fund path (ETF, REIT, other funds),
+ * 'ADR', 'Stock', or 'Unknown' (never silently 'Stock'). New code should also read scoringPath / instrument_class.
+ */
+function legacyInstrumentType(c) {
+  if (!c) return 'Unknown';
+  if (c.scoringPath === 'FUND_TECH_NEWS') return 'ETF';
+  if (c.type === 'ADR') return 'ADR';
+  if (c.scoringPath === 'OPERATING_COMPANY') return 'Stock';
+  return 'Unknown';
+}
+/** True for a stored portfolio record that belongs on the fund path. Works for old and new records. */
+function isFundLikeRecord(s) {
+  if (!s) return false;
+  if (s.scoring_path) return s.scoring_path === 'FUND_TECH_NEWS';
+  return s.instrument_type === 'ETF' || s.type === 'ETF';
+}
+/** True when the security must NOT be scored yet (type unverified). */
+const isBlockedRecord = s => !!s && (s.scoring_path === 'BLOCKED' || s.instrument_type === 'Unknown');
+
+module.exports = { classifyInstrument, legacyInstrumentType, isFundLikeRecord, isBlockedRecord, FUND_TYPES, OTHER_FUND_TYPES };
