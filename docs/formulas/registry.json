@@ -343,203 +343,1861 @@
      "expected": null
     }
    ]
-  }
- ],
- "pending": [
+  },
   {
+   "id": "L1-BETA",
+   "version": 1,
+   "name": "calculateBeta",
+   "statement": "slope of stock on SPY daily returns, clamped",
+   "inputs": "price bars",
+   "output": "beta",
+   "onMissing": "null when too few returns",
+   "owner": 2,
    "module": "lib/quant-engine",
    "function": "calculateBeta",
-   "owner": 2
+   "fixtures": [
+    {
+     "id": "L1-BETA-F1",
+     "args": [
+      {
+       "$bars": [
+        80,
+        100,
+        0.8
+       ]
+      },
+      {
+       "$bars": [
+        80,
+        100,
+        0.3
+       ]
+      }
+     ],
+     "expected": 0.844743337
+    },
+    {
+     "id": "L1-BETA-F2",
+     "args": [
+      {
+       "$bars": [
+        5,
+        100,
+        1
+       ]
+      },
+      {
+       "$bars": [
+        5,
+        100,
+        1
+       ]
+      }
+     ],
+     "expected": null
+    }
+   ]
   },
   {
+   "id": "L1-BETAD",
+   "version": 1,
+   "name": "calculateBetaDetailed",
+   "statement": "beta with sample size, window and flags",
+   "inputs": "price bars",
+   "output": "object",
+   "onMissing": "state INSUFFICIENT_DATA",
+   "owner": 2,
    "module": "lib/quant-engine",
    "function": "calculateBetaDetailed",
-   "owner": 2
+   "fixtures": [
+    {
+     "id": "L1-BETAD-F1",
+     "args": [
+      {
+       "$bars": [
+        80,
+        100,
+        0.8
+       ]
+      },
+      {
+       "$bars": [
+        80,
+        100,
+        0.3
+       ]
+      }
+     ],
+     "expected": {
+      "beta": 0.844743337,
+      "raw": 0.844743337,
+      "n": 63,
+      "window": 63,
+      "state": "OK",
+      "flags": [],
+      "from": "1970-01-18",
+      "to": "1970-03-21"
+     }
+    }
+   ]
   },
   {
+   "id": "L1-W1",
+   "version": 1,
+   "name": "_w1Trigger",
+   "statement": "recent average score below older average by more than 0.5",
+   "inputs": "score history",
+   "output": "boolean",
+   "onMissing": "false when under 3 points",
+   "owner": 2,
    "module": "lib/quant-engine",
    "function": "_w1Trigger",
-   "owner": 2
+   "fixtures": [
+    {
+     "id": "L1-W1-F1",
+     "args": [
+      {
+       "$fund": [
+        7,
+        9,
+        -0.5
+       ]
+      }
+     ],
+     "expected": true
+    },
+    {
+     "id": "L1-W1-F2",
+     "args": [
+      {
+       "$fund": [
+        7,
+        5,
+        0
+       ]
+      }
+     ],
+     "expected": false
+    },
+    {
+     "id": "L1-W1-F3",
+     "args": [
+      {
+       "$fund": [
+        2,
+        5,
+        -1
+       ]
+      }
+     ],
+     "expected": false
+    }
+   ]
   },
   {
+   "id": "L1-W2",
+   "version": 1,
+   "name": "_w2Trigger",
+   "statement": "2 of 3 blocks trigger W1",
+   "inputs": "score history",
+   "output": "boolean",
+   "onMissing": "false when under 9 points",
+   "owner": 2,
    "module": "lib/quant-engine",
    "function": "_w2Trigger",
-   "owner": 2
+   "fixtures": [
+    {
+     "id": "L1-W2-F1",
+     "args": [
+      {
+       "$fund": [
+        21,
+        9,
+        -0.4
+       ]
+      }
+     ],
+     "expected": true
+    },
+    {
+     "id": "L1-W2-F2",
+     "args": [
+      {
+       "$fund": [
+        21,
+        5,
+        0
+       ]
+      }
+     ],
+     "expected": false
+    }
+   ]
   },
   {
+   "id": "L1-W3",
+   "version": 1,
+   "name": "_w3Trigger",
+   "statement": "2 of 3 21-day blocks trigger W2",
+   "inputs": "score history",
+   "output": "boolean",
+   "onMissing": "false when under 63 points",
+   "owner": 2,
    "module": "lib/quant-engine",
    "function": "_w3Trigger",
-   "owner": 2
+   "fixtures": [
+    {
+     "id": "L1-W3-F1",
+     "args": [
+      {
+       "$fund": [
+        63,
+        9,
+        -0.14
+       ]
+      }
+     ],
+     "expected": true
+    },
+    {
+     "id": "L1-W3-F2",
+     "args": [
+      {
+       "$fund": [
+        62,
+        9,
+        -0.14
+       ]
+      }
+     ],
+     "expected": false
+    }
+   ]
   },
   {
+   "id": "L1-W4",
+   "version": 1,
+   "name": "_w4Trigger",
+   "statement": "3 of 4 63-day blocks trigger W3",
+   "inputs": "score history",
+   "output": "boolean",
+   "onMissing": "false when under 252 points",
+   "owner": 2,
    "module": "lib/quant-engine",
    "function": "_w4Trigger",
-   "owner": 2
+   "fixtures": [
+    {
+     "id": "L1-W4-F1",
+     "args": [
+      {
+       "$fund": [
+        252,
+        9,
+        -0.035
+       ]
+      }
+     ],
+     "expected": false
+    },
+    {
+     "id": "L1-W4-F2",
+     "args": [
+      {
+       "$fund": [
+        251,
+        9,
+        -0.035
+       ]
+      }
+     ],
+     "expected": false
+    }
+   ]
   },
   {
+   "id": "L1-DECAY",
+   "version": 1,
+   "name": "evaluateFractalDecay",
+   "statement": "action from W1-W4 triggers and regime",
+   "inputs": "score history, regime, windows",
+   "output": "label",
+   "onMissing": "INSUFFICIENT_DATA",
+   "owner": 2,
    "module": "lib/quant-engine",
    "function": "evaluateFractalDecay",
-   "owner": 2
+   "fixtures": [
+    {
+     "id": "L1-DECAY-F1",
+     "args": [
+      {
+       "$fund": [
+        63,
+        9,
+        -0.14
+       ]
+      },
+      "IDIOSYNCRATIC_DECAY"
+     ],
+     "expected": "TRIM_25"
+    },
+    {
+     "id": "L1-DECAY-F2",
+     "args": [
+      {
+       "$fund": [
+        63,
+        9,
+        -0.14
+       ]
+      },
+      "MARKET_NOISE"
+     ],
+     "expected": "HOLD_NOISE"
+    },
+    {
+     "id": "L1-DECAY-F3",
+     "args": [
+      {
+       "$fund": [
+        3,
+        9,
+        -1
+       ]
+      },
+      "WATCH"
+     ],
+     "expected": "INSUFFICIENT_DATA"
+    }
+   ]
   },
+  {
+   "id": "L1-SPRING",
+   "version": 1,
+   "name": "evaluateSpring",
+   "statement": "quality stock: low RSI, rising price and above-average volume",
+   "inputs": "20 bars, score, 7-day excess",
+   "output": "boolean",
+   "onMissing": "false",
+   "owner": 2,
+   "module": "lib/quant-engine",
+   "function": "evaluateSpring",
+   "fixtures": [
+    {
+     "id": "L1-SPRING-F1",
+     "args": [
+      {
+       "$bars": [
+        20,
+        100,
+        1
+       ]
+      },
+      9,
+      0
+     ],
+     "expected": false
+    },
+    {
+     "id": "L1-SPRING-F2",
+     "args": [
+      {
+       "$bars": [
+        19,
+        100,
+        1
+       ]
+      },
+      9,
+      0
+     ],
+     "expected": false
+    }
+   ]
+  },
+  {
+   "id": "L1-ADD",
+   "version": 1,
+   "name": "evaluateAdd",
+   "statement": "quality improving, positive excess, not overbought, under max weight",
+   "inputs": "score history, excess, RSI, weight",
+   "output": "boolean",
+   "onMissing": "false",
+   "owner": 2,
+   "module": "lib/quant-engine",
+   "function": "evaluateAdd",
+   "fixtures": [
+    {
+     "id": "L1-ADD-F1",
+     "args": [
+      {
+       "$fund": [
+        63,
+        7,
+        0.05
+       ]
+      },
+      10,
+      50,
+      0.05
+     ],
+     "expected": true
+    },
+    {
+     "id": "L1-ADD-F2",
+     "args": [
+      {
+       "$fund": [
+        1,
+        7,
+        0
+       ]
+      },
+      10,
+      50,
+      0.05
+     ],
+     "expected": false
+    }
+   ]
+  },
+  {
+   "id": "L1-VOL",
+   "version": 1,
+   "name": "computeVolatility",
+   "statement": "annualised standard deviation of 21 log returns, in percent",
+   "inputs": "price bars",
+   "output": "percent",
+   "onMissing": "null",
+   "owner": 2,
+   "module": "lib/quant-engine",
+   "function": "computeVolatility",
+   "fixtures": [
+    {
+     "id": "L1-VOL-F1",
+     "args": [
+      {
+       "$bars": [
+        30,
+        100,
+        1
+       ]
+      }
+     ],
+     "expected": 26.8
+    },
+    {
+     "id": "L1-VOL-F2",
+     "args": [
+      {
+       "$bars": [
+        21,
+        100,
+        1
+       ]
+      }
+     ],
+     "expected": null
+    }
+   ]
+  },
+  {
+   "id": "L1-MOM",
+   "version": 1,
+   "name": "evaluateMomentum",
+   "statement": "label from 50 and 200-bar averages and 21-bar rate of change",
+   "inputs": "price bars",
+   "output": "label",
+   "onMissing": "NEUTRAL when short",
+   "owner": 2,
+   "module": "lib/quant-engine",
+   "function": "evaluateMomentum",
+   "fixtures": [
+    {
+     "id": "L1-MOM-F1",
+     "args": [
+      {
+       "$bars": [
+        220,
+        100,
+        1
+       ]
+      }
+     ],
+     "expected": "STRONG"
+    },
+    {
+     "id": "L1-MOM-F2",
+     "args": [
+      {
+       "$bars": [
+        220,
+        500,
+        -1
+       ]
+      }
+     ],
+     "expected": "WEAK"
+    },
+    {
+     "id": "L1-MOM-F3",
+     "args": [
+      {
+       "$bars": [
+        10,
+        100,
+        1
+       ]
+      }
+     ],
+     "expected": "NEUTRAL"
+    }
+   ]
+  },
+  {
+   "id": "RET-ALIGN",
+   "version": 1,
+   "name": "alignedReturns",
+   "statement": "daily returns on dates both series have",
+   "inputs": "two bar series",
+   "output": "returns and dates",
+   "onMissing": "empty lists",
+   "owner": "unowned",
+   "module": "lib/shared/returns",
+   "function": "alignedReturns",
+   "fixtures": [
+    {
+     "id": "RET-ALIGN-F1",
+     "args": [
+      {
+       "$bars": [
+        4,
+        100,
+        1
+       ]
+      },
+      {
+       "$bars": [
+        4,
+        200,
+        2
+       ]
+      }
+     ],
+     "expected": {
+      "stock": [
+       0.02,
+       0.019607843,
+       0.019230769
+      ],
+      "bench": [
+       0.015,
+       0.014778325,
+       0.014563107
+      ],
+      "dates": [
+       "1970-01-02",
+       "1970-01-03",
+       "1970-01-04"
+      ],
+      "commonSessions": 4
+     }
+    }
+   ]
+  },
+  {
+   "id": "RET-BETAD",
+   "version": 1,
+   "name": "calculateBetaDetailed",
+   "statement": "covariance over benchmark variance, clamped",
+   "inputs": "two bar series",
+   "output": "object",
+   "onMissing": "state INSUFFICIENT_DATA",
+   "owner": "unowned",
+   "module": "lib/shared/returns",
+   "function": "calculateBetaDetailed",
+   "fixtures": [
+    {
+     "id": "RET-BETAD-F1",
+     "args": [
+      {
+       "$bars": [
+        80,
+        100,
+        0.8
+       ]
+      },
+      {
+       "$bars": [
+        80,
+        100,
+        0.3
+       ]
+      }
+     ],
+     "expected": {
+      "beta": 0.844743337,
+      "raw": 0.844743337,
+      "n": 63,
+      "window": 63,
+      "state": "OK",
+      "flags": [],
+      "from": "1970-01-18",
+      "to": "1970-03-21"
+     }
+    }
+   ]
+  },
+  {
+   "id": "RET-BETA",
+   "version": 1,
+   "name": "calculateBeta",
+   "statement": "beta value only",
+   "inputs": "two bar series",
+   "output": "beta",
+   "onMissing": "null",
+   "owner": "unowned",
+   "module": "lib/shared/returns",
+   "function": "calculateBeta",
+   "fixtures": [
+    {
+     "id": "RET-BETA-F1",
+     "args": [
+      {
+       "$bars": [
+        80,
+        100,
+        0.8
+       ]
+      },
+      {
+       "$bars": [
+        80,
+        100,
+        0.3
+       ]
+      }
+     ],
+     "expected": 0.844743337
+    }
+   ]
+  },
+  {
+   "id": "RET-EXCESS",
+   "version": 1,
+   "name": "excessReturn",
+   "statement": "actual - beta x benchmark",
+   "inputs": "percentages",
+   "output": "percentage points",
+   "onMissing": "null",
+   "owner": "unowned",
+   "module": "lib/shared/returns",
+   "function": "excessReturn",
+   "fixtures": [
+    {
+     "id": "RET-EXCESS-F1",
+     "args": [
+      5,
+      2,
+      1
+     ],
+     "expected": 3
+    },
+    {
+     "id": "RET-EXCESS-F2",
+     "args": [
+      5,
+      null,
+      1
+     ],
+     "expected": null
+    }
+   ]
+  },
+  {
+   "id": "RET-NBAR",
+   "version": 1,
+   "name": "nBarReturnPct",
+   "statement": "percent change over n bars",
+   "inputs": "bars, n",
+   "output": "percent",
+   "onMissing": "null",
+   "owner": "unowned",
+   "module": "lib/shared/returns",
+   "function": "nBarReturnPct",
+   "fixtures": [
+    {
+     "id": "RET-NBAR-F1",
+     "args": [
+      {
+       "$bars": [
+        30,
+        100,
+        1
+       ]
+      },
+      21
+     ],
+     "expected": 19.81981982
+    },
+    {
+     "id": "RET-NBAR-F2",
+     "args": [
+      {
+       "$bars": [
+        10,
+        100,
+        1
+       ]
+      },
+      21
+     ],
+     "expected": null
+    }
+   ]
+  },
+  {
+   "id": "EC-SURPRISE",
+   "version": 1,
+   "name": "surprise",
+   "statement": "(actual - estimate) / |estimate|",
+   "inputs": "same currency and unit",
+   "output": "fraction",
+   "onMissing": "null for missing, zero estimate or over 50%",
+   "owner": "unowned",
+   "module": "lib/earnings-context",
+   "function": "surprise",
+   "fixtures": [
+    {
+     "id": "EC-SURPRISE-F1",
+     "args": [
+      103,
+      100
+     ],
+     "expected": 0.03
+    },
+    {
+     "id": "EC-SURPRISE-F2",
+     "args": [
+      1,
+      0
+     ],
+     "expected": null
+    },
+    {
+     "id": "EC-SURPRISE-F3",
+     "args": [
+      200,
+      100
+     ],
+     "expected": null
+    }
+   ]
+  },
+  {
+   "id": "EC-GRADE",
+   "version": 1,
+   "name": "grade",
+   "statement": "beat or miss label from surprise",
+   "inputs": "fraction",
+   "output": "label",
+   "onMissing": "null",
+   "owner": "unowned",
+   "module": "lib/earnings-context",
+   "function": "grade",
+   "fixtures": [
+    {
+     "id": "EC-GRADE-F1",
+     "args": [
+      0.03
+     ],
+     "expected": "STRONG_BEAT"
+    },
+    {
+     "id": "EC-GRADE-F2",
+     "args": [
+      0.01
+     ],
+     "expected": "BEAT"
+    },
+    {
+     "id": "EC-GRADE-F3",
+     "args": [
+      0
+     ],
+     "expected": "IN_LINE"
+    },
+    {
+     "id": "EC-GRADE-F4",
+     "args": [
+      -0.03
+     ],
+     "expected": "BIG_MISS"
+    },
+    {
+     "id": "EC-GRADE-F5",
+     "args": [
+      null
+     ],
+     "expected": null
+    }
+   ]
+  },
+  {
+   "id": "EC-EXPECT",
+   "version": 1,
+   "name": "isHighExpectation",
+   "statement": "forward P/E over 35, hypergrowth or g0 at least 25%",
+   "inputs": "forwardPE, hypergrowth, g0",
+   "output": "boolean",
+   "onMissing": "false",
+   "owner": "unowned",
+   "module": "lib/earnings-context",
+   "function": "isHighExpectation",
+   "fixtures": [
+    {
+     "id": "EC-EXPECT-F1",
+     "args": [
+      {
+       "forwardPE": 40
+      }
+     ],
+     "expected": true
+    },
+    {
+     "id": "EC-EXPECT-F2",
+     "args": [
+      {
+       "g0": 0.2
+      }
+     ],
+     "expected": false
+    }
+   ]
+  },
+  {
+   "id": "EC-ASSESS",
+   "version": 1,
+   "name": "assessEarningsContext",
+   "statement": "points, streaks and add-block from the latest reports",
+   "inputs": "quarters, clock",
+   "output": "object",
+   "onMissing": "source NONE",
+   "owner": "unowned",
+   "module": "lib/earnings-context",
+   "function": "assessEarningsContext",
+   "fixtures": [
+    {
+     "id": "EC-ASSESS-F1",
+     "args": [
+      {
+       "now": 1797897600000,
+       "surprises": {
+        "quarters": [
+         {
+          "date": "2026-08-01",
+          "revenueActual": 95,
+          "revenueEstimate": 100
+         },
+         {
+          "date": "2026-11-01",
+          "revenueActual": 96,
+          "revenueEstimate": 100,
+          "epsActual": 1.1,
+          "epsEstimate": 1
+         }
+        ]
+       }
+      }
+     ],
+     "expected": {
+      "source": "NUMBERS",
+      "latest": {
+       "date": "2026-11-01",
+       "revSurprise": -0.04,
+       "epsSurprise": 0.1,
+       "grade": "BIG_MISS"
+      },
+      "daysSince": 51,
+      "grade": "BIG_MISS",
+      "rawPoints": -1.2,
+      "compositePoints": -0.054,
+      "blockAdds": true,
+      "blockReason": "revenue missed estimates 2 quarters in a row",
+      "blockDays": 39,
+      "missStreak": 2,
+      "beatStreak": 0,
+      "executionScore": 6,
+      "quarters": [
+       {
+        "date": "2026-08-01",
+        "quarter": null,
+        "year": null,
+        "revSurprise": -0.05,
+        "epsSurprise": null,
+        "grade": "BIG_MISS"
+       },
+       {
+        "date": "2026-11-01",
+        "quarter": null,
+        "year": null,
+        "revSurprise": -0.04,
+        "epsSurprise": 0.1,
+        "grade": "BIG_MISS"
+       }
+      ],
+      "flags": [
+       {
+        "code": "REVENUE_MISS",
+        "level": "amber",
+        "text": "Last report: revenue -4.0% vs estimate (51d ago). Misses usually pull estimates and guidance down next."
+       },
+       {
+        "code": "LOW_QUALITY_BEAT",
+        "level": "amber",
+        "text": "EPS beat estimates (+10.0%) but revenue missed (-4.0%). Profit was helped by costs, buybacks or one-offs rather than sales, so it earns no credit."
+       },
+       {
+        "code": "REVENUE_MISS_STREAK",
+        "level": "amber",
+        "text": "Revenue missed estimates 2 quarters in a row. Demand is running below what analysts expect."
+       }
+      ],
+      "guidance": null,
+      "highExpectations": false
+     }
+    },
+    {
+     "id": "EC-ASSESS-F2",
+     "args": [
+      {}
+     ],
+     "expected": {
+      "source": "NONE",
+      "latest": null,
+      "daysSince": null,
+      "grade": null,
+      "rawPoints": 0,
+      "compositePoints": 0,
+      "blockAdds": false,
+      "blockReason": null,
+      "blockDays": 0,
+      "missStreak": 0,
+      "beatStreak": 0,
+      "executionScore": null,
+      "quarters": [],
+      "flags": []
+     }
+    }
+   ]
+  },
+  {
+   "id": "L2-EARNSIG",
+   "version": 1,
+   "name": "earningsSignature",
+   "statement": "identity of the latest reported quarter",
+   "inputs": "surprise history",
+   "output": "text",
+   "onMissing": "null",
+   "owner": 1,
+   "module": "lib/multibagger",
+   "function": "earningsSignature",
+   "fixtures": [
+    {
+     "id": "L2-EARNSIG-F1",
+     "args": [
+      {
+       "quarters": [
+        {
+         "date": "2026-09-30",
+         "revenueActual": 1,
+         "epsActual": 2
+        }
+       ]
+      }
+     ],
+     "expected": "2026-09-30|1|2"
+    },
+    {
+     "id": "L2-EARNSIG-F2",
+     "args": [
+      null
+     ],
+     "expected": null
+    }
+   ]
+  },
+  {
+   "id": "L2-SECETF",
+   "version": 1,
+   "name": "sectorEtfFor",
+   "statement": "sector ETF from industry labels",
+   "inputs": "labels",
+   "output": "ticker",
+   "onMissing": "null",
+   "owner": 1,
+   "module": "lib/multibagger",
+   "function": "sectorEtfFor",
+   "fixtures": [
+    {
+     "id": "L2-SECETF-F1",
+     "args": [
+      "Software"
+     ],
+     "expected": "XLK"
+    },
+    {
+     "id": "L2-SECETF-F2",
+     "args": [
+      "Semiconductors"
+     ],
+     "expected": "SMH"
+    }
+   ]
+  },
+  {
+   "id": "L2-SECKEY",
+   "version": 1,
+   "name": "sectorKeyFor",
+   "statement": "peer group or sector ETF from labels",
+   "inputs": "labels",
+   "output": "key",
+   "onMissing": "null",
+   "owner": 1,
+   "module": "lib/multibagger",
+   "function": "sectorKeyFor",
+   "fixtures": [
+    {
+     "id": "L2-SECKEY-F1",
+     "args": [
+      "Software"
+     ],
+     "expected": "SOFTWARE"
+    }
+   ]
+  },
+  {
+   "id": "L2-SECPRICE",
+   "version": 1,
+   "name": "assessSectorPrice",
+   "statement": "sector ETF trend against SPY",
+   "inputs": "ETF bars, SPY bars",
+   "output": "object",
+   "onMissing": "not ok when short",
+   "owner": 1,
+   "module": "lib/multibagger",
+   "function": "assessSectorPrice",
+   "fixtures": [
+    {
+     "id": "L2-SECPRICE-F1",
+     "args": [
+      {
+       "$bars": [
+        260,
+        100,
+        0.5
+       ]
+      },
+      {
+       "$bars": [
+        260,
+        100,
+        0.2
+       ]
+      }
+     ],
+     "expected": {
+      "above200": true,
+      "r126": 0.377581121,
+      "r252": 1.213270142,
+      "rel126": 0.175420627,
+      "rel252": 0.706500316,
+      "priceOk": true,
+      "sessions": 260
+     }
+    },
+    {
+     "id": "L2-SECPRICE-F2",
+     "args": [
+      {
+       "$bars": [
+        10,
+        100,
+        1
+       ]
+      },
+      {
+       "$bars": [
+        10,
+        100,
+        1
+       ]
+      }
+     ],
+     "expected": null
+    }
+   ]
+  },
+  {
+   "id": "L2-SECFUND",
+   "version": 1,
+   "name": "assessSectorFundamentals",
+   "statement": "peer revenue growth state",
+   "inputs": "peer metrics, history",
+   "output": "object",
+   "onMissing": "unknown label",
+   "owner": 1,
+   "module": "lib/multibagger",
+   "function": "assessSectorFundamentals",
+   "fixtures": [
+    {
+     "id": "L2-SECFUND-F1",
+     "args": [
+      [
+       {
+        "revenueGrowthTTMYoy": 20
+       },
+       {
+        "revenueGrowthTTMYoy": 10
+       },
+       {
+        "revenueGrowthTTMYoy": 15
+       }
+      ]
+     ],
+     "expected": {
+      "label": "OK",
+      "rawBroken": false,
+      "unconfirmedBreak": false,
+      "medRevYoY": 0.15,
+      "medEpsYoY": null,
+      "medFwdEps": null,
+      "revision": null,
+      "n": 3,
+      "validRev": 3,
+      "validEps": 0,
+      "validFwd": 0
+     }
+    },
+    {
+     "id": "L2-SECFUND-F2",
+     "args": [
+      []
+     ],
+     "expected": {
+      "label": "UNKNOWN",
+      "rawBroken": false,
+      "medRevYoY": null,
+      "medEpsYoY": null,
+      "medFwdEps": null,
+      "revision": null,
+      "n": 0,
+      "validRev": 0,
+      "validEps": 0,
+      "validFwd": 0
+     }
+    }
+   ]
+  },
+  {
+   "id": "L2-SECCOMB",
+   "version": 1,
+   "name": "combineSector",
+   "statement": "price and fundamental sector states combined",
+   "inputs": "two state objects",
+   "output": "object",
+   "onMissing": "unknown",
+   "owner": 1,
+   "module": "lib/multibagger",
+   "function": "combineSector",
+   "fixtures": [
+    {
+     "id": "L2-SECCOMB-F1",
+     "args": [
+      {
+       "priceOk": true
+      },
+      {
+       "label": "OK"
+      }
+     ],
+     "expected": {
+      "label": "INTACT",
+      "price": {
+       "priceOk": true
+      },
+      "fund": {
+       "label": "OK"
+      },
+      "partial": false,
+      "priceOnly": false,
+      "fundOnly": false
+     }
+    },
+    {
+     "id": "L2-SECCOMB-F2",
+     "args": [
+      null,
+      null
+     ],
+     "expected": {
+      "label": "UNKNOWN"
+     }
+    }
+   ]
+  },
+  {
+   "id": "L2-TIMING",
+   "version": 1,
+   "name": "timingOverlay",
+   "statement": "entry timing from weekly closes",
+   "inputs": "daily bars",
+   "output": "object",
+   "onMissing": "null when short",
+   "owner": 1,
+   "module": "lib/multibagger",
+   "function": "timingOverlay",
+   "fixtures": [
+    {
+     "id": "L2-TIMING-F1",
+     "args": [
+      {
+       "$bars": [
+        400,
+        100,
+        0.3
+       ]
+      }
+     ],
+     "expected": {
+      "state": "WAIT",
+      "plan": "Do not start yet: overheated or still falling. Set an alert for a pullback toward the 50-day average.",
+      "rsiWeekly": 87.6,
+      "macdHist": 0.169,
+      "macdRising": true,
+      "extVs200": 0.166
+     }
+    },
+    {
+     "id": "L2-TIMING-F2",
+     "args": [
+      {
+       "$bars": [
+        10,
+        100,
+        1
+       ]
+      }
+     ],
+     "expected": null
+    }
+   ]
+  },
+  {
+   "id": "L2-DE",
+   "version": 1,
+   "name": "readDebtToEquity",
+   "statement": "debt to equity from provider metrics",
+   "inputs": "metrics, profile",
+   "output": "ratio",
+   "onMissing": "null",
+   "owner": 1,
+   "module": "lib/multibagger",
+   "function": "readDebtToEquity",
+   "fixtures": [
+    {
+     "id": "L2-DE-F1",
+     "args": [
+      {
+       "totalDebt/totalEquityAnnual": 0.3
+      }
+     ],
+     "expected": {
+      "de": 0.3,
+      "raw": 0.3,
+      "field": "total",
+      "unit": "SAFE_EITHER_WAY"
+     }
+    },
+    {
+     "id": "L2-DE-F2",
+     "args": [
+      {}
+     ],
+     "expected": {
+      "de": null,
+      "raw": null,
+      "field": null,
+      "unit": "MISSING"
+     }
+    }
+   ]
+  },
+  {
+   "id": "L2-GATE",
+   "version": 1,
+   "name": "qualityGate",
+   "statement": "Layer 1 quality needed to enter or stay",
+   "inputs": "quality record, exit mode",
+   "output": "object",
+   "onMissing": "not passed",
+   "owner": 1,
+   "module": "lib/multibagger",
+   "function": "qualityGate",
+   "fixtures": [
+    {
+     "id": "L2-GATE-F1",
+     "args": [
+      {
+       "score_fund": 8,
+       "signal": "HOLD"
+      },
+      false
+     ],
+     "expected": {
+      "state": "PASS",
+      "q": 8,
+      "need": 6,
+      "reason": "Quality score 8.0 clears the 6.0 bar."
+     }
+    },
+    {
+     "id": "L2-GATE-F2",
+     "args": [
+      {
+       "score_fund": 5.5,
+       "signal": "HOLD"
+      },
+      true
+     ],
+     "expected": {
+      "state": "PASS",
+      "q": 5.5,
+      "need": 5,
+      "reason": "Quality score 5.5 clears the 5.0 bar."
+     }
+    },
+    {
+     "id": "L2-GATE-F3",
+     "args": [
+      null,
+      false
+     ],
+     "expected": {
+      "state": "UNVERIFIED",
+      "need": 6,
+      "reason": "Not in the portfolio yet, so the quality engine has not scored it. It is scored after the close once added."
+     }
+    }
+   ]
+  },
+  {
+   "id": "L2-STATUS",
+   "version": 1,
+   "name": "statusOf",
+   "statement": "display status of a screen result",
+   "inputs": "result",
+   "output": "label",
+   "onMissing": "PENDING",
+   "owner": 1,
+   "module": "lib/multibagger",
+   "function": "statusOf",
+   "fixtures": [
+    {
+     "id": "L2-STATUS-F1",
+     "args": [
+      null
+     ],
+     "expected": "PENDING"
+    },
+    {
+     "id": "L2-STATUS-F2",
+     "args": [
+      {
+       "isCompounder": true
+      }
+     ],
+     "expected": "PASS"
+    }
+   ]
+  },
+  {
+   "id": "L2-EMPTY",
+   "version": 1,
+   "name": "emptyBlob",
+   "statement": "empty screening store",
+   "inputs": "none",
+   "output": "object",
+   "onMissing": "not applicable",
+   "owner": 1,
+   "module": "lib/multibagger",
+   "function": "emptyBlob",
+   "fixtures": [
+    {
+     "id": "L2-EMPTY-F1",
+     "args": [],
+     "expected": {
+      "generatedAt": null,
+      "portfolio": {},
+      "watchlist": {}
+     }
+    }
+   ]
+  },
+  {
+   "id": "IND-CHECK",
+   "version": 1,
+   "name": "industryChecks",
+   "statement": "industry-specific checks on metrics",
+   "inputs": "industry key, metrics",
+   "output": "object",
+   "onMissing": "checks skipped",
+   "owner": "unowned",
+   "module": "lib/industry",
+   "function": "industryChecks",
+   "fixtures": [
+    {
+     "id": "IND-CHECK-F1",
+     "args": [
+      "UNCLASSIFIED",
+      {}
+     ],
+     "expected": {
+      "part": null,
+      "flags": [
+       {
+        "code": "CLASSIFICATION_UNVERIFIED",
+        "level": "amber",
+        "text": "The business could not be classified from the available labels, so no industry model was applied. A new MULTIBAGGER verdict is blocked until the classification is verified."
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "IND-CLASS",
+   "version": 1,
+   "name": "classifyDetailed",
+   "statement": "industry key from labels",
+   "inputs": "labels",
+   "output": "object",
+   "onMissing": "UNCLASSIFIED",
+   "owner": "unowned",
+   "module": "lib/industry",
+   "function": "classifyDetailed",
+   "fixtures": [
+    {
+     "id": "IND-CLASS-F1",
+     "args": [
+      "Software"
+     ],
+     "expected": {
+      "key": "SOFTWARE",
+      "state": "SPECIALIZED_MODEL",
+      "confidence": "MEDIUM",
+      "labels": [
+       "Software"
+      ],
+      "candidates": [
+       "SOFTWARE"
+      ]
+     }
+    },
+    {
+     "id": "IND-CLASS-F2",
+     "args": [
+      ""
+     ],
+     "expected": {
+      "key": "UNCLASSIFIED",
+      "state": "CLASSIFICATION_UNVERIFIED",
+      "confidence": "NONE",
+      "labels": [],
+      "candidates": []
+     }
+    }
+   ]
+  },
+  {
+   "id": "IND-KEY",
+   "version": 1,
+   "name": "classifyIndustry",
+   "statement": "industry key only",
+   "inputs": "labels",
+   "output": "key",
+   "onMissing": "UNCLASSIFIED",
+   "owner": "unowned",
+   "module": "lib/industry",
+   "function": "classifyIndustry",
+   "fixtures": [
+    {
+     "id": "IND-KEY-F1",
+     "args": [
+      "Semiconductors"
+     ],
+     "expected": "SEMIS"
+    }
+   ]
+  },
+  {
+   "id": "IND-PROFILE",
+   "version": 1,
+   "name": "profileOf",
+   "statement": "profile for a key",
+   "inputs": "key",
+   "output": "object",
+   "onMissing": "UNCLASSIFIED profile",
+   "owner": "unowned",
+   "module": "lib/industry",
+   "function": "profileOf",
+   "fixtures": [
+    {
+     "id": "IND-PROFILE-F1",
+     "args": [
+      "UNCLASSIFIED"
+     ],
+     "expected": {
+      "label": "Unclassified",
+      "scope": "IN",
+      "gmRange": [
+       0.3,
+       0.7
+      ],
+      "roicRange": [
+       0.08,
+       0.3
+      ],
+      "roicFloor": 0.1,
+      "cyclical": false,
+      "commodity": false,
+      "leverageModel": "STANDARD"
+     }
+    }
+   ]
+  },
+  {
+   "id": "IND-GROUP",
+   "version": 1,
+   "name": "groupKey",
+   "statement": "peer group key when one exists",
+   "inputs": "key",
+   "output": "key",
+   "onMissing": "null",
+   "owner": "unowned",
+   "module": "lib/industry",
+   "function": "groupKey",
+   "fixtures": [
+    {
+     "id": "IND-GROUP-F1",
+     "args": [
+      "nope"
+     ],
+     "expected": null
+    }
+   ]
+  },
+  {
+   "id": "IND-ETF",
+   "version": 1,
+   "name": "priceEtfFor",
+   "statement": "ETF used to price a group",
+   "inputs": "key",
+   "output": "ticker",
+   "onMissing": "the key itself",
+   "owner": "unowned",
+   "module": "lib/industry",
+   "function": "priceEtfFor",
+   "fixtures": [
+    {
+     "id": "IND-ETF-F1",
+     "args": [
+      "XLK"
+     ],
+     "expected": "XLK"
+    }
+   ]
+  },
+  {
+   "id": "IND-PEERS",
+   "version": 1,
+   "name": "constituentsFor",
+   "statement": "peer list for a key",
+   "inputs": "key, ETF list",
+   "output": "list",
+   "onMissing": "ETF constituents",
+   "owner": "unowned",
+   "module": "lib/industry",
+   "function": "constituentsFor",
+   "fixtures": [
+    {
+     "id": "IND-PEERS-F1",
+     "args": [
+      "XLK",
+      {
+       "XLK": [
+        "AAA"
+       ]
+      }
+     ],
+     "expected": [
+      "AAA"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "IND-CYC",
+   "version": 1,
+   "name": "isCyclicalKey",
+   "statement": "whether a group is cyclical",
+   "inputs": "key",
+   "output": "boolean",
+   "onMissing": "false",
+   "owner": "unowned",
+   "module": "lib/industry",
+   "function": "isCyclicalKey",
+   "fixtures": [
+    {
+     "id": "IND-CYC-F1",
+     "args": [
+      "XLK"
+     ],
+     "expected": false
+    }
+   ]
+  },
+  {
+   "id": "SC-OBS",
+   "version": 1,
+   "name": "observation",
+   "statement": "full observation with state",
+   "inputs": "partial observation",
+   "output": "object",
+   "onMissing": "MISSING",
+   "owner": 0,
+   "module": "lib/contracts",
+   "function": "observation",
+   "fixtures": [
+    {
+     "id": "SC-OBS-F1",
+     "args": [
+      {
+       "value": 0
+      }
+     ],
+     "expected": {
+      "value": 0,
+      "state": "OK",
+      "source": null,
+      "accession": null,
+      "periodStart": null,
+      "periodEnd": null,
+      "publicAt": null,
+      "ingestedAt": null,
+      "retrievedAt": null,
+      "unit": null,
+      "currency": null,
+      "scale": null,
+      "shareBasis": null,
+      "accountingBasis": null,
+      "hash": null,
+      "reason": null
+     }
+    },
+    {
+     "id": "SC-OBS-F2",
+     "args": [
+      {}
+     ],
+     "expected": {
+      "value": null,
+      "state": "MISSING",
+      "source": null,
+      "accession": null,
+      "periodStart": null,
+      "periodEnd": null,
+      "publicAt": null,
+      "ingestedAt": null,
+      "retrievedAt": null,
+      "unit": null,
+      "currency": null,
+      "scale": null,
+      "shareBasis": null,
+      "accountingBasis": null,
+      "hash": null,
+      "reason": null
+     }
+    }
+   ]
+  },
+  {
+   "id": "SC-PUBLIC",
+   "version": 1,
+   "name": "publicBy",
+   "statement": "fact was public by the cutoff",
+   "inputs": "observation, asOf",
+   "output": "boolean",
+   "onMissing": "false",
+   "owner": 0,
+   "module": "lib/contracts",
+   "function": "publicBy",
+   "fixtures": [
+    {
+     "id": "SC-PUBLIC-F1",
+     "args": [
+      {
+       "publicAt": "2026-01-01"
+      },
+      "2026-12-22"
+     ],
+     "expected": true
+    }
+   ]
+  },
+  {
+   "id": "SHOCK-DETECT",
+   "version": 1,
+   "name": "detectShock",
+   "statement": "market and stock shock window",
+   "inputs": "daily series, asOf, params.shock",
+   "output": "object",
+   "onMissing": "INSUFFICIENT_HISTORY",
+   "owner": 0,
+   "module": "lib/shock",
+   "function": "detectShock",
+   "fixtures": [
+    {
+     "id": "SHOCK-DETECT-F1",
+     "args": [
+      {
+       "asOf": "2026-12-22"
+      }
+     ],
+     "expected": {
+      "state": "INSUFFICIENT_HISTORY",
+      "active": false,
+      "type": null,
+      "shockDate": null,
+      "startDate": null,
+      "triggers": [],
+      "catalyst": null,
+      "sessionsSince": null,
+      "insufficient": [
+       "STOCK_BARS"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "SHOCK-CAT",
+   "version": 1,
+   "name": "catalystFor",
+   "statement": "catalyst label for a shock day",
+   "inputs": "dates, filings, headlines",
+   "output": "label",
+   "onMissing": "UNEXPLAINED",
+   "owner": 0,
+   "module": "lib/shock",
+   "function": "catalystFor",
+   "fixtures": [
+    {
+     "id": "SHOCK-CAT-F1",
+     "args": [
+      {
+       "dates": [
+        "2026-01-01",
+        "2026-01-02"
+       ],
+       "i": 1,
+       "marketShock": false
+      }
+     ],
+     "expected": "UNEXPLAINED"
+    }
+   ]
+  }
+ ],
+ "excluded": [
   {
    "module": "lib/quant-engine",
    "function": "fetchSECCashFlow",
-   "owner": 2
-  },
-  {
-   "module": "lib/quant-engine",
-   "function": "evaluateSpring",
-   "owner": 2
-  },
-  {
-   "module": "lib/quant-engine",
-   "function": "evaluateAdd",
-   "owner": 2
-  },
-  {
-   "module": "lib/quant-engine",
-   "function": "computeVolatility",
-   "owner": 2
-  },
-  {
-   "module": "lib/quant-engine",
-   "function": "evaluateMomentum",
-   "owner": 2
-  },
-  {
-   "module": "lib/multibagger",
-   "function": "earningsSignature",
-   "owner": 1
-  },
-  {
-   "module": "lib/multibagger",
-   "function": "sectorKeyFor",
-   "owner": 1
-  },
-  {
-   "module": "lib/multibagger",
-   "function": "classifyIndustry",
-   "owner": 1
-  },
-  {
-   "module": "lib/multibagger",
-   "function": "constituentsFor",
-   "owner": 1
-  },
-  {
-   "module": "lib/multibagger",
-   "function": "priceEtfFor",
-   "owner": 1
-  },
-  {
-   "module": "lib/multibagger",
-   "function": "isCyclicalKey",
-   "owner": 1
-  },
-  {
-   "module": "lib/multibagger",
-   "function": "sectorEtfFor",
-   "owner": 1
-  },
-  {
-   "module": "lib/multibagger",
-   "function": "assessSectorPrice",
-   "owner": 1
-  },
-  {
-   "module": "lib/multibagger",
-   "function": "assessSectorFundamentals",
-   "owner": 1
-  },
-  {
-   "module": "lib/multibagger",
-   "function": "combineSector",
-   "owner": 1
+   "reason": "network call; its arithmetic is inline and needs a Stage 2 refactor to test"
   },
   {
    "module": "lib/multibagger",
    "function": "finnhub",
-   "owner": 1
-  },
-  {
-   "module": "lib/multibagger",
-   "function": "timingOverlay",
-   "owner": 1
-  },
-  {
-   "module": "lib/multibagger",
-   "function": "isEtfProfile",
-   "owner": 1
-  },
-  {
-   "module": "lib/multibagger",
-   "function": "parseEstimates",
-   "owner": 1
+   "reason": "network or timing helper"
   },
   {
    "module": "lib/multibagger",
    "function": "fetchEstimates",
-   "owner": 1
+   "reason": "network or timing helper"
   },
   {
    "module": "lib/multibagger",
    "function": "fetchInputs",
-   "owner": 1
+   "reason": "network or timing helper"
   },
   {
    "module": "lib/multibagger",
    "function": "fetchBars",
-   "owner": 1
+   "reason": "network or timing helper"
   },
   {
    "module": "lib/multibagger",
    "function": "attachTiming",
-   "owner": 1
-  },
-  {
-   "module": "lib/multibagger",
-   "function": "readDebtToEquity",
-   "owner": 1
-  },
-  {
-   "module": "lib/multibagger",
-   "function": "qualityGate",
-   "owner": 1
-  },
-  {
-   "module": "lib/multibagger",
-   "function": "preserveOrExpire",
-   "owner": 1
-  },
-  {
-   "module": "lib/multibagger",
-   "function": "screen",
-   "owner": 1
-  },
-  {
-   "module": "lib/multibagger",
-   "function": "statusOf",
-   "owner": 1
-  },
-  {
-   "module": "lib/multibagger",
-   "function": "emptyBlob",
-   "owner": 1
-  },
-  {
-   "module": "lib/multibagger",
-   "function": "makeProjector",
-   "owner": 1
-  },
-  {
-   "module": "lib/multibagger",
-   "function": "requiredG0",
-   "owner": 1
+   "reason": "network or timing helper"
   },
   {
    "module": "lib/multibagger",
    "function": "sleep",
-   "owner": 1
+   "reason": "network or timing helper"
+  },
+  {
+   "module": "lib/multibagger",
+   "function": "screen",
+   "reason": "reads the clock; locked by golden.test.js"
+  },
+  {
+   "module": "lib/multibagger",
+   "function": "parseEstimates",
+   "reason": "reads the clock; exercised by mb-scenarios.js"
+  },
+  {
+   "module": "lib/multibagger",
+   "function": "preserveOrExpire",
+   "reason": "reads the clock; exercised by mb-scenarios.js"
+  },
+  {
+   "module": "lib/multibagger",
+   "function": "makeProjector",
+   "reason": "returns a function; exercised through screen"
+  },
+  {
+   "module": "lib/multibagger",
+   "function": "requiredG0",
+   "reason": "takes a function; exercised through screen"
+  },
+  {
+   "module": "lib/multibagger",
+   "function": "isEtfProfile",
+   "reason": "instrument type check, no arithmetic"
+  },
+  {
+   "module": "lib/shared/returns",
+   "function": "dayKey",
+   "reason": "date formatting"
+  },
+  {
+   "module": "lib/multibagger",
+   "function": "constituentsFor",
+   "reason": "wrapper over lib/industry.constituentsFor (registered)"
+  },
+  {
+   "module": "lib/multibagger",
+   "function": "isCyclicalKey",
+   "reason": "wrapper over lib/industry.isCyclicalKey (registered)"
   }
  ]
 }
