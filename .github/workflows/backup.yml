@@ -52,7 +52,7 @@ jobs:
       - name: Restore into a temporary database and compare row counts
         env:
           RESTORE_DB_URL: postgresql://postgres:restore@localhost:5432/postgres
-        run: .github/scripts/restore-test.sh "$RUNNER_TEMP"/out/*.gpg
+        run: bash .github/scripts/restore-test.sh "$RUNNER_TEMP"/out/*.gpg
       - uses: actions/upload-artifact@v4
         with:
           name: encrypted-backup
