@@ -1,7 +1,6 @@
 name: Tests
 
-# Runs the backend test suites (shared rules, wiring between files, earnings, multibagger, history replay)
-# on every push and pull request. No API keys or network are needed.
+# Runs the backend test suites on every push and pull request. No API keys or network are needed.
 on:
   push:
   pull_request:
@@ -18,9 +17,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - name: Install backend dependencies
+      - name: Install backend dependencies (exactly the lockfile)
         working-directory: backend
-        run: npm install
+        run: npm ci
       - name: Run tests
         working-directory: backend
         run: npm test

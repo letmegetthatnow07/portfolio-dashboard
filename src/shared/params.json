@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "paramsVersion": "2026-12-phase0-wired",
+  "paramsVersion": "2026-12-stage0",
   "note": "Single source of truth for every shared number. Values equal the production values before Phase 0 (no recalibration). Backend and dashboard both read this file.",
   "tax": {
     "exitTax": 0.15
@@ -130,5 +130,116 @@
   "dataQuality": {
     "minCoverageToWrite": 0.0,
     "note": "Rows built on a failed technicals or price fetch are never written to history (see daily-update)."
+  },
+  "layer2": {
+    "HORIZON_YEARS": 5,
+    "TERMINAL_GROWTH": 0.06,
+    "FADE_YEARS": 10,
+    "MAX_G0": 0.4,
+    "MAX_FORECAST_GROWTH": 0.4,
+    "REQUIRED_GROWTH_SOLVER_MAX": 0.8,
+    "MAX_RERATE": 1.25,
+    "TARGET_CAGR": 0.22,
+    "MULTIBAGGER_MULT": 3.0,
+    "MIN_FWD_GROWTH": 0.1,
+    "SCORE_MULTIBAGGER": 70,
+    "SCORE_COMPOUNDER": 55,
+    "EXIT_SCORE": 45,
+    "EXIT_CAGR": 0.17,
+    "EXIT_MIN_GROWTH": 0.08,
+    "CONFIRM_RUNS": 2,
+    "CONFIRM_DAYS": 5,
+    "HISTORY_LEN": 12,
+    "REFRESH_DAYS": 15,
+    "STALE_MAX_DAYS": 30,
+    "IMPLIED_CAP_LIMIT_M": 5000000,
+    "CYCLICAL_HAIRCUT": 0.6,
+    "CACHE_DAYS": 7,
+    "REV_FLOOR": 0.08,
+    "REV_FLOOR_MB": 0.1,
+    "MARGIN_ALLOWANCE": 0.08,
+    "MARGIN_ALLOWANCE_LOW_BASE": 0.15,
+    "NORMALIZE_PE_RATIO": 1.5,
+    "BEAR_GROWTH_MULT": 0.7,
+    "BEAR_EXIT_MULT": 0.75,
+    "BEAR_MIN_CAGR": 0,
+    "QUALITY_ENTRY": 6.0,
+    "QUALITY_HOLD": 5.0,
+    "MIN_SECTOR_BARS": 253
+  },
+  "gates": {
+    "store": {
+      "minCoverage": 0
+    },
+    "calculate": {
+      "minCoverage": 0
+    },
+    "definitive": {
+      "minCoverage": 0.8
+    },
+    "action": {
+      "minCoverage": 0.8
+    },
+    "display": {
+      "minCoverage": 0
+    }
+  },
+  "switches": {
+    "exitRuleV2": false,
+    "eightKRules": false,
+    "sectorPriceTwoReadings": false,
+    "shockRules": false,
+    "systemHalt": false
+  },
+  "shock": {
+    "spyMove": 0.03,
+    "volDays": 5,
+    "volMedianDays": 252,
+    "volShockRatio": 2.0,
+    "volCalmRatio": 1.5,
+    "vixLevel": 30,
+    "vixJump": 0.25,
+    "yieldMoveBp": 25,
+    "stockMinMove": 0.12,
+    "stockSdDays": 60,
+    "stockSdMultiple": 4,
+    "headlineDays": 30,
+    "headlineMultiple": 3,
+    "windowSessions": 5,
+    "maxSessions": 10,
+    "maxSessionsRepeat": 15,
+    "lookbackSessions": 40
+  },
+  "providers": {
+    "sec": {
+      "cap": 2,
+      "windowSeconds": 1,
+      "minGapMs": 500
+    },
+    "polygon": {
+      "cap": 1,
+      "windowSeconds": 13,
+      "minGapMs": 13000
+    },
+    "fmp": {
+      "cap": 175,
+      "windowSeconds": 86400,
+      "minGapMs": 0
+    },
+    "finnhub": {
+      "cap": 30,
+      "windowSeconds": 60,
+      "minGapMs": 0
+    },
+    "equibles": {
+      "cap": 70,
+      "windowSeconds": 86400,
+      "minGapMs": 0
+    },
+    "fred": {
+      "cap": 1,
+      "windowSeconds": 1,
+      "minGapMs": 1000
+    }
   }
 }

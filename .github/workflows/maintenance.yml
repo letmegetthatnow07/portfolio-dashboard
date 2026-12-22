@@ -1,0 +1,62 @@
+name: Maintenance (Stage 0)
+
+# Pushing to the stage-00 branch runs this. It untracks node_modules and the log file, checks the lockfile,
+# exports the database STRUCTURE (never data) and measures Actions time, then commits the result.
+on:
+  push:
+    branches: [stage-00]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  maintain:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Untrack node_modules and logs
+        run: git rm -r -q --cached --ignore-unmatch backend/node_modules backend/logs/app.log
+
+      - name: Rebuild lockfile and verify a clean install
+        working-directory: backend
+        run: |
+          npm install --package-lock-only --ignore-scripts
+          npm ci
+          npm test
+
+      - name: Export database structure (no data)
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SUPABASE_DB_URL" ]; then echo "::error::Secret SUPABASE_DB_URL is not set"; exit 1; fi
+          mkdir -p docs/handoff
+          docker run --rm -e SUPABASE_DB_URL postgres:17 sh -c \
+            'pg_dump "$SUPABASE_DB_URL" --schema-only --schema=public --no-owner --no-privileges' > docs/handoff/schema-current.sql
+
+      - name: Measure Actions time (last 30 days, wall clock)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          since=$(date -u -d '30 days ago' +%F)
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs?created=>=$since&per_page=100" \
+            --jq '.workflow_runs[] | ((.updated_at|fromdate) - (.run_started_at|fromdate))' \
+            | awk -v s="$since" '{t+=$1; n++} END {printf "Runs since %s: %d\nApprox. minutes (wall clock): %.0f\n", s, n, t/60}' \
+            > docs/handoff/actions-minutes.txt
+          cat docs/handoff/actions-minutes.txt
+
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add backend/package-lock.json docs/handoff
+          git commit -m "Stage 0 maintenance: untrack dependencies and logs, schema export, minutes" || echo "Nothing to commit"
+          git push

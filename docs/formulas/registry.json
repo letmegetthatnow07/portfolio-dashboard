@@ -1,0 +1,545 @@
+{
+ "entries": [
+  {
+   "id": "L1-EXCESS",
+   "version": 1,
+   "name": "Beta-adjusted excess return",
+   "statement": "actual % - beta x SPY %",
+   "inputs": "returns in %, beta unitless",
+   "output": "percentage points",
+   "onMissing": "null",
+   "owner": 2,
+   "module": "lib/quant-engine",
+   "function": "calculateExcessReturn",
+   "fixtures": [
+    {
+     "id": "L1-EXCESS-F1",
+     "args": [
+      1.4,
+      -6,
+      -3
+     ],
+     "expected": -16.6
+    },
+    {
+     "id": "L1-EXCESS-F2",
+     "args": [
+      null,
+      1,
+      2
+     ],
+     "expected": null
+    }
+   ]
+  },
+  {
+   "id": "L1-REGIME",
+   "version": 1,
+   "name": "Regime class",
+   "statement": "classes excess return against params.regime",
+   "inputs": "excess return, percentage points",
+   "output": "label",
+   "onMissing": "INSUFFICIENT_DATA",
+   "owner": 2,
+   "module": "lib/quant-engine",
+   "function": "classifyRegime",
+   "fixtures": [
+    {
+     "id": "L1-REGIME-F1",
+     "args": [
+      -20
+     ],
+     "expected": "IDIOSYNCRATIC_DECAY"
+    },
+    {
+     "id": "L1-REGIME-F2",
+     "args": [
+      -8
+     ],
+     "expected": "WATCH"
+    },
+    {
+     "id": "L1-REGIME-F3",
+     "args": [
+      0
+     ],
+     "expected": "MARKET_NOISE"
+    },
+    {
+     "id": "L1-REGIME-F4",
+     "args": [
+      null
+     ],
+     "expected": "INSUFFICIENT_DATA"
+    }
+   ]
+  },
+  {
+   "id": "SH-BAND",
+   "version": 1,
+   "name": "Score band",
+   "statement": "0-10 score to signal, by market regime",
+   "inputs": "score 0-10, regime label",
+   "output": "label",
+   "onMissing": "not defined",
+   "owner": "unowned",
+   "module": "lib/shared/score-band",
+   "function": "scoreBand",
+   "fixtures": [
+    {
+     "id": "SH-BAND-F1",
+     "args": [
+      7.5,
+      "NORMAL"
+     ],
+     "expected": "BUY"
+    },
+    {
+     "id": "SH-BAND-F2",
+     "args": [
+      7.5,
+      "BEAR"
+     ],
+     "expected": "HOLD"
+    }
+   ]
+  },
+  {
+   "id": "L2-PATH",
+   "version": 1,
+   "name": "Growth fade",
+   "statement": "linear fade from g0 to terminal growth",
+   "inputs": "g0 as a fraction",
+   "output": "fraction per year",
+   "onMissing": "not defined",
+   "owner": 1,
+   "module": "lib/multibagger",
+   "function": "growthPath",
+   "fixtures": [
+    {
+     "id": "L2-PATH-F1",
+     "args": [
+      0.3,
+      5
+     ],
+     "expected": [
+      0.3,
+      0.273333333,
+      0.246666667,
+      0.22,
+      0.193333333
+     ]
+    }
+   ]
+  },
+  {
+   "id": "L2-CAGR",
+   "version": 1,
+   "name": "Five-year CAGR",
+   "statement": "multiple^(1/5) - 1",
+   "inputs": "5-year multiple",
+   "output": "fraction per year",
+   "onMissing": "-1 when multiple <= 0",
+   "owner": 1,
+   "module": "lib/multibagger",
+   "function": "cagr",
+   "fixtures": [
+    {
+     "id": "L2-CAGR-F1",
+     "args": [
+      3
+     ],
+     "expected": 0.24573094
+    },
+    {
+     "id": "L2-CAGR-F2",
+     "args": [
+      1
+     ],
+     "expected": 0
+    }
+   ]
+  },
+  {
+   "id": "L2-TAX",
+   "version": 1,
+   "name": "After-tax multiple",
+   "statement": "gains taxed at the exit rate",
+   "inputs": "pre-tax multiple",
+   "output": "multiple",
+   "onMissing": "not defined",
+   "owner": 1,
+   "module": "lib/multibagger",
+   "function": "afterTaxMult",
+   "fixtures": [
+    {
+     "id": "L2-TAX-F1",
+     "args": [
+      3
+     ],
+     "expected": 2.7
+    },
+    {
+     "id": "L2-TAX-F2",
+     "args": [
+      0.8
+     ],
+     "expected": 0.8
+    }
+   ]
+  },
+  {
+   "id": "RET-SPLIT",
+   "version": 1,
+   "name": "Split-shaped move",
+   "statement": "large move matching a split ratio",
+   "inputs": "one-day return as a fraction",
+   "output": "boolean",
+   "onMissing": "not defined",
+   "owner": "unowned",
+   "module": "lib/shared/returns",
+   "function": "looksLikeSplit",
+   "fixtures": [
+    {
+     "id": "RET-SPLIT-F1",
+     "args": [
+      -0.75
+     ],
+     "expected": true
+    },
+    {
+     "id": "RET-SPLIT-F2",
+     "args": [
+      -0.45
+     ],
+     "expected": false
+    }
+   ]
+  },
+  {
+   "id": "SC-RESULT",
+   "version": 1,
+   "name": "ScoreResult",
+   "statement": "weighted score with missing weight kept in the denominator",
+   "inputs": "components 0-10 with weights; asOf",
+   "output": "score 0-10, coverage 0-1",
+   "onMissing": "missing component lowers score and coverage; none observed = null",
+   "owner": 0,
+   "module": "lib/contracts",
+   "function": "scoreResult",
+   "fixtures": [
+    {
+     "id": "SC-RESULT-F1",
+     "args": [
+      {
+       "profile": "x",
+       "asOf": "2026-12-22",
+       "modelVersion": "f",
+       "components": [
+        {
+         "key": "a",
+         "weight": 0.4,
+         "value": 8
+        },
+        {
+         "key": "b",
+         "weight": 0.6,
+         "value": null,
+         "state": "MISSING"
+        }
+       ]
+      }
+     ],
+     "expected": {
+      "score": 3.2,
+      "profile": "x",
+      "coverage": 0.4,
+      "expectedWeight": 1,
+      "observedWeight": 0.4,
+      "missing": [
+       "b"
+      ],
+      "blockers": [],
+      "modelVersion": "f",
+      "asOf": "2026-12-22"
+     }
+    }
+   ]
+  },
+  {
+   "id": "SC-GATES",
+   "version": 1,
+   "name": "Five gates",
+   "statement": "which gates a result passes",
+   "inputs": "coverage, blockers",
+   "output": "booleans",
+   "onMissing": "provisional",
+   "owner": 0,
+   "module": "lib/contracts",
+   "function": "gatesFor",
+   "fixtures": [
+    {
+     "id": "SC-GATES-F1",
+     "args": [
+      {
+       "coverage": 0.79,
+       "blockers": []
+      }
+     ],
+     "expected": {
+      "store": true,
+      "calculate": true,
+      "definitive": false,
+      "action": false,
+      "display": true,
+      "verdictState": "PROVISIONAL"
+     }
+    },
+    {
+     "id": "SC-GATES-F2",
+     "args": [
+      {
+       "coverage": 0.8,
+       "blockers": []
+      }
+     ],
+     "expected": {
+      "store": true,
+      "calculate": true,
+      "definitive": true,
+      "action": true,
+      "display": true,
+      "verdictState": "DEFINITIVE"
+     }
+    }
+   ]
+  },
+  {
+   "id": "SHOCK-VOL",
+   "version": 1,
+   "name": "Volatility ratio",
+   "statement": "5-day realised volatility over its 252-day median",
+   "inputs": "daily return fractions, index, params.shock",
+   "output": "ratio",
+   "onMissing": "null when history is short",
+   "owner": 0,
+   "module": "lib/shock",
+   "function": "volRatio",
+   "fixtures": [
+    {
+     "id": "SHOCK-VOL-F1",
+     "args": [
+      [
+       null,
+       0.01,
+       -0.01
+      ],
+      2,
+      {
+       "volDays": 5,
+       "volMedianDays": 252
+      }
+     ],
+     "expected": null
+    }
+   ]
+  }
+ ],
+ "pending": [
+  {
+   "module": "lib/quant-engine",
+   "function": "calculateBeta",
+   "owner": 2
+  },
+  {
+   "module": "lib/quant-engine",
+   "function": "calculateBetaDetailed",
+   "owner": 2
+  },
+  {
+   "module": "lib/quant-engine",
+   "function": "_w1Trigger",
+   "owner": 2
+  },
+  {
+   "module": "lib/quant-engine",
+   "function": "_w2Trigger",
+   "owner": 2
+  },
+  {
+   "module": "lib/quant-engine",
+   "function": "_w3Trigger",
+   "owner": 2
+  },
+  {
+   "module": "lib/quant-engine",
+   "function": "_w4Trigger",
+   "owner": 2
+  },
+  {
+   "module": "lib/quant-engine",
+   "function": "evaluateFractalDecay",
+   "owner": 2
+  },
+  {
+   "module": "lib/quant-engine",
+   "function": "fetchSECCashFlow",
+   "owner": 2
+  },
+  {
+   "module": "lib/quant-engine",
+   "function": "evaluateSpring",
+   "owner": 2
+  },
+  {
+   "module": "lib/quant-engine",
+   "function": "evaluateAdd",
+   "owner": 2
+  },
+  {
+   "module": "lib/quant-engine",
+   "function": "computeVolatility",
+   "owner": 2
+  },
+  {
+   "module": "lib/quant-engine",
+   "function": "evaluateMomentum",
+   "owner": 2
+  },
+  {
+   "module": "lib/multibagger",
+   "function": "earningsSignature",
+   "owner": 1
+  },
+  {
+   "module": "lib/multibagger",
+   "function": "sectorKeyFor",
+   "owner": 1
+  },
+  {
+   "module": "lib/multibagger",
+   "function": "classifyIndustry",
+   "owner": 1
+  },
+  {
+   "module": "lib/multibagger",
+   "function": "constituentsFor",
+   "owner": 1
+  },
+  {
+   "module": "lib/multibagger",
+   "function": "priceEtfFor",
+   "owner": 1
+  },
+  {
+   "module": "lib/multibagger",
+   "function": "isCyclicalKey",
+   "owner": 1
+  },
+  {
+   "module": "lib/multibagger",
+   "function": "sectorEtfFor",
+   "owner": 1
+  },
+  {
+   "module": "lib/multibagger",
+   "function": "assessSectorPrice",
+   "owner": 1
+  },
+  {
+   "module": "lib/multibagger",
+   "function": "assessSectorFundamentals",
+   "owner": 1
+  },
+  {
+   "module": "lib/multibagger",
+   "function": "combineSector",
+   "owner": 1
+  },
+  {
+   "module": "lib/multibagger",
+   "function": "finnhub",
+   "owner": 1
+  },
+  {
+   "module": "lib/multibagger",
+   "function": "timingOverlay",
+   "owner": 1
+  },
+  {
+   "module": "lib/multibagger",
+   "function": "isEtfProfile",
+   "owner": 1
+  },
+  {
+   "module": "lib/multibagger",
+   "function": "parseEstimates",
+   "owner": 1
+  },
+  {
+   "module": "lib/multibagger",
+   "function": "fetchEstimates",
+   "owner": 1
+  },
+  {
+   "module": "lib/multibagger",
+   "function": "fetchInputs",
+   "owner": 1
+  },
+  {
+   "module": "lib/multibagger",
+   "function": "fetchBars",
+   "owner": 1
+  },
+  {
+   "module": "lib/multibagger",
+   "function": "attachTiming",
+   "owner": 1
+  },
+  {
+   "module": "lib/multibagger",
+   "function": "readDebtToEquity",
+   "owner": 1
+  },
+  {
+   "module": "lib/multibagger",
+   "function": "qualityGate",
+   "owner": 1
+  },
+  {
+   "module": "lib/multibagger",
+   "function": "preserveOrExpire",
+   "owner": 1
+  },
+  {
+   "module": "lib/multibagger",
+   "function": "screen",
+   "owner": 1
+  },
+  {
+   "module": "lib/multibagger",
+   "function": "statusOf",
+   "owner": 1
+  },
+  {
+   "module": "lib/multibagger",
+   "function": "emptyBlob",
+   "owner": 1
+  },
+  {
+   "module": "lib/multibagger",
+   "function": "makeProjector",
+   "owner": 1
+  },
+  {
+   "module": "lib/multibagger",
+   "function": "requiredG0",
+   "owner": 1
+  },
+  {
+   "module": "lib/multibagger",
+   "function": "sleep",
+   "owner": 1
+  }
+ ]
+}
