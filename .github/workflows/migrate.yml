@@ -1,0 +1,73 @@
+name: Migrate
+
+# 1. rehearse: copy the live database into a temporary one and apply the new migrations there.
+# 2. production: only on main, only after you click Approve (environment "production-db").
+on:
+  push:
+    branches: [main, stage-00]
+    paths: ['supabase/migrations/**', '.github/workflows/migrate.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: migrate
+  cancel-in-progress: false
+
+jobs:
+  rehearse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      restore:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: restore
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 12
+    env:
+      BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+      RESTORE_DB_URL: postgresql://postgres:restore@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Postgres 17 client
+        run: |
+          sudo apt-get install -y -qq postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq postgresql-client-17
+          echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
+      - name: Back up the live database and restore it here
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          bash .github/scripts/backup.sh "$RUNNER_TEMP/out"
+          bash .github/scripts/restore-test.sh "$RUNNER_TEMP"/out/*.gpg
+      - name: Rehearse the new migrations on the copy
+        run: bash .github/scripts/apply-migrations.sh "$RESTORE_DB_URL"
+
+  production:
+    needs: rehearse
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production-db
+    steps:
+      - uses: actions/checkout@v4
+      - name: Refuse to run if the approval rule is missing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=$(gh api "repos/$GITHUB_REPOSITORY/environments/production-db" --jq '[.protection_rules[] | select(.type=="required_reviewers")] | length')
+          [ "$n" -ge 1 ] || { echo "::error::Add yourself as a required reviewer on the production-db environment"; exit 1; }
+      - name: Install Postgres 17 client
+        run: |
+          sudo apt-get install -y -qq postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq postgresql-client-17
+          echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
+      - name: Apply to production
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: bash .github/scripts/apply-migrations.sh "$SUPABASE_DB_URL"
