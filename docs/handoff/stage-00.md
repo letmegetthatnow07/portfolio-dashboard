@@ -38,3 +38,17 @@ Added: migration, migrate.yml, apply-migrations.sh, evidence-store.js, formula r
   Fingerprints table exists; the nightly drift comparison is not built (it needs a scheduled job from a later stage).
 - Migration rehearsal copies the live database at that moment, not last night's file.
 - Schema export shows earnings_events.event_type is NOT NULL and earnings-event.js does not send it (Stage 2).
+
+# Close-out
+Part A and B are merged and the migration is applied to production.
+Added: fixtures for exported engine functions, nightly drift check (formula-drift.yml).
+
+## Carried forward
+| Item | Goes to |
+|---|---|
+| Formulas inline in daily-update.js, news-update.js, correlation: move into functions, register, add hand-calculated fixtures | Stage 2 and 5 |
+| @formula tags in engine files | Owning stage |
+| Register ingested fields (unit, period, currency, source) | Stage that ingests them (2, 3) |
+| Shock rules on stored history (RKLB, ALAB, CRWD) | Stage 2, before shockRules is switched on |
+| API contract: confirm against the Stage 8 text | Before Stages 8 and 9 |
+| earnings_events.event_type is required but not sent | Stage 2 |
