@@ -48,7 +48,7 @@ jobs:
       - name: Dump and encrypt
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
-        run: REDIS_EXPORT="$RUNNER_TEMP/redis.json" .github/scripts/backup.sh "$RUNNER_TEMP/out"
+        run: REDIS_EXPORT="$RUNNER_TEMP/redis.json" bash .github/scripts/backup.sh "$RUNNER_TEMP/out"
       - name: Restore into a temporary database and compare row counts
         env:
           RESTORE_DB_URL: postgresql://postgres:restore@localhost:5432/postgres
