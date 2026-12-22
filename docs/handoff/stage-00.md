@@ -28,3 +28,13 @@ and fingerprints, api-contract.md. The migration needs docs/handoff/schema-curre
 - maintenance.yml and backup.yml have not run on GitHub. Backup and restore scripts were tested on local Postgres 16
   with a small stand-in schema, not on Supabase.
 - reserve_calls does not exist yet. Shock rules are tested on synthetic series only, not on the RKLB/ALAB/CRWD history.
+
+# Part B
+Added: migration, migrate.yml, apply-migrations.sh, evidence-store.js, formula registry (first entries), api-contract.md (draft).
+- Also turns row-level security on for daily_metrics, regime_flags, intraday_news_log, fundamentals, human_overrides.
+- Setup: environment production-db with yourself as required reviewer, before merging.
+- Ombudsman roles are nologin; Stage 6 decides how it signs in. Tables added later need their own ombudsman policy.
+- Registry is incomplete: pending functions are listed in registry.json; script formulas, ingested fields and analytics are not yet covered.
+  Fingerprints table exists; the nightly drift comparison is not built (it needs a scheduled job from a later stage).
+- Migration rehearsal copies the live database at that moment, not last night's file.
+- Schema export shows earnings_events.event_type is NOT NULL and earnings-event.js does not send it (Stage 2).
