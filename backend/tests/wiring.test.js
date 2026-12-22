@@ -16,8 +16,9 @@ let pass = 0, fail = 0;
 const t = (ok, name, x) => { ok ? pass++ : (fail++, console.log('FAIL', name, x ?? '')); };
 
 const LIVE = ['backend/scripts/daily-update.js', 'backend/scripts/news-update.js', 'backend/scripts/earnings-event.js', 'backend/scripts/filing-narrative.js',
-  'backend/scripts/generate-correlation.js', 'backend/scripts/multibagger-screen.js', 'backend/lib/quant-engine.js', 'backend/lib/multibagger.js'];
-const src = Object.fromEntries(LIVE.map(f => [f, read(f)]));
+  'backend/scripts/generate-correlation.js', 'backend/scripts/multibagger-screen.js', 'backend/lib/quant-engine.js', 'backend/lib/multibagger.js']
+  .filter(f => fs.existsSync(path.join(ROOT, f)));   // a stage may delete a file (Stage 2 removes filing-narrative.js)
+const src = new Proxy(Object.fromEntries(LIVE.map(f => [f, read(f)])), { get: (o, k) => o[k] ?? '' });
 
 // one banding function, one weight source
 for (const f of ['backend/scripts/daily-update.js', 'backend/scripts/news-update.js']) {
@@ -86,6 +87,11 @@ const legacy = (s, r) => { const b = r === 'BEAR' ? 8.0 : r === 'STRESSED' ? 7.8
 let same = true;
 for (const r of ['NORMAL', 'STRESSED', 'BEAR']) for (let s = 0; s <= 10; s += 0.05) if (scoreBand(+s.toFixed(2), r) !== legacy(+s.toFixed(2), r)) same = false;
 t(same, 'scoreBand equals the legacy banding on the whole grid (no recalibration)');
+
+// Layer 2 numbers now also live in params.json; until Stage 1 reads them from there, the two must stay identical
+const drift = Object.entries(PARAMS.layer2).filter(([k]) => k in mb.PARAMS && !['REFRESH_DAYS'].includes(k) && mb.PARAMS[k] !== PARAMS.layer2[k]).map(([k]) => k);
+t(drift.length === 0, 'params.json layer2 equals multibagger.js constants', drift.join(', '));
+t(Object.entries(PARAMS.switches).every(([, v]) => v === false), 'every new switch ships off');
 
 console.log(fail ? `FAILED ${fail} of ${pass + fail}` : `OK: ${pass} wiring tests passed`);
 process.exit(fail ? 1 : 0);

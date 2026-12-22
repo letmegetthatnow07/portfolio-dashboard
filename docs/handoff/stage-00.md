@@ -1,0 +1,30 @@
+# Stage 0, part A (built on main at feb01705; the only commit after the plan's 5fdb9473 is the EOD CSV)
+
+## Changes
+- Contracts: lib/contracts.js (observation, scoreResult, five gates, point-in-time check); shared/observation.js has all nine states.
+- lib/provider.js (quota, Retry-After, redaction, shape check) and lib/shock.js. Nothing imports either yet.
+- params.json: layer2, gates, switches (all off), shock, providers. No existing value changed.
+- Tests: run-all finds every *.test.js; golden outputs for both engines; tests.yml uses npm ci; lockfile rebuilt.
+- Workflows: maintenance.yml, backup.yml.
+
+## Contract for part B
+reserve({ provider, windowStart, n, cap }) -> boolean, to be backed by SQL reserve_calls(p_provider, p_window_start, p_n, p_cap).
+
+## Choices to confirm
+- Gates: the plan gives only 80% for a definitive verdict. action is also 0.8; store, calculate, display are 0.
+- Shock window: 5 sessions after the latest shock, a new shock restarts the count, caps 10 and 15, early end when calm.
+- Provider windows are fixed windows; the in-process minimum gap limits bursts inside one run only.
+
+## Not built (part B)
+Migration (all tables, row-level security, roles, reserve_calls), migrate.yml, evidence-store.js, formula registry
+and fingerprints, api-contract.md. The migration needs docs/handoff/schema-current.sql first.
+
+## Plan issues found
+- Registry test ("every exported calculation has a tag") needs tags in files owned by Stages 1 and 2.
+- earnings-event.js and filing-narrative.js write different column sets to earnings_events. Check against the export.
+- backend/logs/app.log was tracked in a public repository. Untracking does not remove it from history (Part 4).
+
+## Unverified
+- maintenance.yml and backup.yml have not run on GitHub. Backup and restore scripts were tested on local Postgres 16
+  with a small stand-in schema, not on Supabase.
+- reserve_calls does not exist yet. Shock rules are tested on synthetic series only, not on the RKLB/ALAB/CRWD history.

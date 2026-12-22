@@ -1,0 +1,90 @@
+{
+  "layer1": {
+    "beta": 0.8447433373900286,
+    "excess": -16.6,
+    "bands": [
+      [
+        "SELL",
+        "REDUCE",
+        "HOLD",
+        "BUY",
+        "BUY",
+        "BUY",
+        "STRONG_BUY",
+        "STRONG_BUY"
+      ],
+      [
+        "SELL",
+        "REDUCE",
+        "HOLD",
+        "HOLD",
+        "BUY",
+        "BUY",
+        "STRONG_BUY",
+        "STRONG_BUY"
+      ],
+      [
+        "SELL",
+        "REDUCE",
+        "HOLD",
+        "HOLD",
+        "HOLD",
+        "BUY",
+        "BUY",
+        "STRONG_BUY"
+      ]
+    ],
+    "regimes": [
+      "IDIOSYNCRATIC_DECAY",
+      "IDIOSYNCRATIC_DECAY",
+      "WATCH",
+      "WATCH",
+      "MARKET_NOISE"
+    ]
+  },
+  "layer2": {
+    "base": {
+      "verdict": "MULTIBAGGER",
+      "status": "PASS",
+      "action": "HOLD_AND_ADD",
+      "score": 80,
+      "mult5y": 3.492192354618898,
+      "afterTaxCagr": 0.2554093178476693,
+      "bearCagr": 0.13110245647555518
+    },
+    "lossMaker": {
+      "verdict": "UNPROVEN_PROFITABILITY",
+      "status": "FAIL",
+      "action": "HOLD_WATCH",
+      "score": 75,
+      "mult5y": 3.2076088289323277,
+      "afterTaxCagr": 0.23529844416479628,
+      "bearCagr": 0.11816407558390818
+    },
+    "lossAfterPass": {
+      "verdict": "ALPHA_COMPOUNDER",
+      "status": "PASS",
+      "action": "HOLD_DONT_ADD",
+      "score": 75,
+      "mult5y": 3.2076088289323277,
+      "afterTaxCagr": 0.23529844416479628,
+      "bearCagr": 0.11816407558390818
+    },
+    "watchlist": {
+      "verdict": "ALPHA_COMPOUNDER",
+      "status": "PASS",
+      "action": "CANDIDATE_PROVISIONAL",
+      "score": 81,
+      "mult5y": 3.492192354618898,
+      "afterTaxCagr": 0.2554093178476693,
+      "bearCagr": 0.13110245647555518
+    },
+    "path": [
+      0.3,
+      0.2733333333333333,
+      0.24666666666666667,
+      0.21999999999999997,
+      0.19333333333333333
+    ]
+  }
+}
