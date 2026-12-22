@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict Bgh0i8XC2uW9FkW0SYSDSXs842saCziJE5WCCi6bcj0E4a5H1oIyHD4TgF0fAbC
+\restrict ux5gyhcCxh99exrkpGCcLjm2L1nd15Qv1GEMbxjSi0hcfPWiQccZ52648kqpETj
 
 -- Dumped from database version 17.11
 -- Dumped by pg_dump version 17.12 (Debian 17.12-1.pgdg13+1)
@@ -872,5 +872,5 @@ ALTER TABLE public.multibagger_results ENABLE ROW LEVEL SECURITY;
 -- PostgreSQL database dump complete
 --
 
-\unrestrict Bgh0i8XC2uW9FkW0SYSDSXs842saCziJE5WCCi6bcj0E4a5H1oIyHD4TgF0fAbC
+\unrestrict ux5gyhcCxh99exrkpGCcLjm2L1nd15Qv1GEMbxjSi0hcfPWiQccZ52648kqpETj
 
