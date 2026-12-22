@@ -1,0 +1,77 @@
+name: Backup and restore test
+
+on:
+  push:
+    branches: [stage-00]
+  schedule:
+    - cron: '0 3 * * *'     # nightly, away from the 22:00 UTC pipeline
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      restore:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: restore
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 12
+    env:
+      BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install Postgres 17 client
+        run: |
+          sudo apt-get install -y -qq postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq postgresql-client-17
+          echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
+      - name: Export Redis
+        working-directory: backend
+        env:
+          REDIS_URL: ${{ secrets.REDIS_URL }}
+        run: |
+          npm ci
+          node ../.github/scripts/redis-export.js "$RUNNER_TEMP/redis.json"
+      - name: Dump and encrypt
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: REDIS_EXPORT="$RUNNER_TEMP/redis.json" .github/scripts/backup.sh "$RUNNER_TEMP/out"
+      - name: Restore into a temporary database and compare row counts
+        env:
+          RESTORE_DB_URL: postgresql://postgres:restore@localhost:5432/postgres
+        run: .github/scripts/restore-test.sh "$RUNNER_TEMP"/out/*.gpg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: encrypted-backup
+          path: ${{ runner.temp }}/out/*.gpg
+          retention-days: 30
+      - name: Weekly copy to the private repository (keeps the last 8)
+        if: github.event.schedule != '' || github.event_name == 'workflow_dispatch'
+        env:
+          BACKUP_REPO: ${{ vars.BACKUP_REPO }}
+          BACKUP_REPO_TOKEN: ${{ secrets.BACKUP_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ "$(date -u +%u)" != "7" ] && [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]; then exit 0; fi
+          if [ -z "$BACKUP_REPO" ] || [ -z "$BACKUP_REPO_TOKEN" ]; then echo "::error::BACKUP_REPO variable or BACKUP_REPO_TOKEN secret is missing"; exit 1; fi
+          git clone -q --depth 1 "https://x-access-token:${BACKUP_REPO_TOKEN}@github.com/${BACKUP_REPO}.git" "$RUNNER_TEMP/private"
+          cp "$RUNNER_TEMP"/out/*.gpg "$RUNNER_TEMP/private/"
+          cd "$RUNNER_TEMP/private"
+          ls -1 backup-*.gpg | sort -r | tail -n +9 | xargs -r rm --
+          git config user.name "backup"; git config user.email "backup@users.noreply.github.com"
+          git add -A
+          git commit -qm "backup $(date -u +%F)" || exit 0
+          git push -q
