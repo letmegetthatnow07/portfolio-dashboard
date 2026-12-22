@@ -1,0 +1,245 @@
+{
+  "schemaVersion": 1,
+  "paramsVersion": "2026-12-stage0",
+  "note": "Single source of truth for every shared number. Values equal the production values before Phase 0 (no recalibration). Backend and dashboard both read this file.",
+  "tax": {
+    "exitTax": 0.15
+  },
+  "scoringProfiles": {
+    "stock_with_insider": {
+      "fund": 0.6,
+      "insider": 0.15,
+      "rating": 0.1,
+      "tech": 0.08,
+      "news": 0.07
+    },
+    "stock_no_insider": {
+      "fund": 0.6,
+      "rating": 0.15,
+      "tech": 0.15,
+      "news": 0.1
+    },
+    "etf_with_ratings": {
+      "tech": 0.5,
+      "news": 0.3,
+      "rating": 0.2
+    },
+    "etf_no_ratings": {
+      "tech": 0.65,
+      "news": 0.35
+    }
+  },
+  "scoreBands": {
+    "strongBuy": {
+      "default": 8.5,
+      "BEAR": 9.0
+    },
+    "buy": {
+      "default": 7.5,
+      "STRESSED": 7.8,
+      "BEAR": 8.0
+    },
+    "hold": 4.5,
+    "reduce": 3.5
+  },
+  "marketRegime": {
+    "stressedBelow": -3,
+    "bearBelow": -8
+  },
+  "regime": {
+    "marketNoiseAbove": -5,
+    "watchAbove": -12
+  },
+  "beta": {
+    "windowReturns": 63,
+    "minReturns": 20,
+    "min": 0.1,
+    "max": 4.0
+  },
+  "spring": {
+    "minQuality": 7.5,
+    "minExcess7d": -8,
+    "rsiBelow": 40,
+    "days": 3
+  },
+  "add": {
+    "minQualityFloor": 6.0,
+    "minExcess21d": 5.0,
+    "maxRsi": 70,
+    "maxWeight": 0.1,
+    "note": "maxWeight is the stop-adding level for NEW money; position.stockCeilingByScore is the overweight warning shown in the dashboard. They answer different questions."
+  },
+  "position": {
+    "stockCeilingByScore": [
+      {
+        "minScore": 8.5,
+        "maxPct": 30
+      },
+      {
+        "minScore": 7.5,
+        "maxPct": 25
+      },
+      {
+        "minScore": 6.5,
+        "maxPct": 20
+      },
+      {
+        "minScore": 5.5,
+        "maxPct": 16
+      },
+      {
+        "minScore": 4.5,
+        "maxPct": 12
+      },
+      {
+        "minScore": 0,
+        "maxPct": 8
+      }
+    ],
+    "regimeCapsPct": {
+      "BEAR": 15,
+      "STRESSED": 18
+    }
+  },
+  "instrument": {
+    "fundLikeTypes": [
+      "ETF",
+      "REIT",
+      "FUND_OTHER"
+    ],
+    "note": "Securities scored on the fund path (trend + news [+ ratings]). Legacy instrument_type stays 'ETF' for all of them so older readers keep working."
+  },
+  "splitGuard": {
+    "minAbsMove": 0.4,
+    "tolerance": 0.03,
+    "ratios": [
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      10,
+      15,
+      20,
+      1.5
+    ],
+    "note": "A one-day move is dropped from correlation only if it is >= minAbsMove AND the price ratio matches a common split ratio (or its inverse) within tolerance. Genuine crashes are kept."
+  },
+  "dataQuality": {
+    "minCoverageToWrite": 0.0,
+    "note": "Rows built on a failed technicals or price fetch are never written to history (see daily-update)."
+  },
+  "layer2": {
+    "HORIZON_YEARS": 5,
+    "TERMINAL_GROWTH": 0.06,
+    "FADE_YEARS": 10,
+    "MAX_G0": 0.4,
+    "MAX_FORECAST_GROWTH": 0.4,
+    "REQUIRED_GROWTH_SOLVER_MAX": 0.8,
+    "MAX_RERATE": 1.25,
+    "TARGET_CAGR": 0.22,
+    "MULTIBAGGER_MULT": 3.0,
+    "MIN_FWD_GROWTH": 0.1,
+    "SCORE_MULTIBAGGER": 70,
+    "SCORE_COMPOUNDER": 55,
+    "EXIT_SCORE": 45,
+    "EXIT_CAGR": 0.17,
+    "EXIT_MIN_GROWTH": 0.08,
+    "CONFIRM_RUNS": 2,
+    "CONFIRM_DAYS": 5,
+    "HISTORY_LEN": 12,
+    "REFRESH_DAYS": 15,
+    "STALE_MAX_DAYS": 30,
+    "IMPLIED_CAP_LIMIT_M": 5000000,
+    "CYCLICAL_HAIRCUT": 0.6,
+    "CACHE_DAYS": 7,
+    "REV_FLOOR": 0.08,
+    "REV_FLOOR_MB": 0.1,
+    "MARGIN_ALLOWANCE": 0.08,
+    "MARGIN_ALLOWANCE_LOW_BASE": 0.15,
+    "NORMALIZE_PE_RATIO": 1.5,
+    "BEAR_GROWTH_MULT": 0.7,
+    "BEAR_EXIT_MULT": 0.75,
+    "BEAR_MIN_CAGR": 0,
+    "QUALITY_ENTRY": 6.0,
+    "QUALITY_HOLD": 5.0,
+    "MIN_SECTOR_BARS": 253
+  },
+  "gates": {
+    "store": {
+      "minCoverage": 0
+    },
+    "calculate": {
+      "minCoverage": 0
+    },
+    "definitive": {
+      "minCoverage": 0.8
+    },
+    "action": {
+      "minCoverage": 0.8
+    },
+    "display": {
+      "minCoverage": 0
+    }
+  },
+  "switches": {
+    "exitRuleV2": false,
+    "eightKRules": false,
+    "sectorPriceTwoReadings": false,
+    "shockRules": false,
+    "systemHalt": false
+  },
+  "shock": {
+    "spyMove": 0.03,
+    "volDays": 5,
+    "volMedianDays": 252,
+    "volShockRatio": 2.0,
+    "volCalmRatio": 1.5,
+    "vixLevel": 30,
+    "vixJump": 0.25,
+    "yieldMoveBp": 25,
+    "stockMinMove": 0.12,
+    "stockSdDays": 60,
+    "stockSdMultiple": 4,
+    "headlineDays": 30,
+    "headlineMultiple": 3,
+    "windowSessions": 5,
+    "maxSessions": 10,
+    "maxSessionsRepeat": 15,
+    "lookbackSessions": 40
+  },
+  "providers": {
+    "sec": {
+      "cap": 2,
+      "windowSeconds": 1,
+      "minGapMs": 500
+    },
+    "polygon": {
+      "cap": 1,
+      "windowSeconds": 13,
+      "minGapMs": 13000
+    },
+    "fmp": {
+      "cap": 175,
+      "windowSeconds": 86400,
+      "minGapMs": 0
+    },
+    "finnhub": {
+      "cap": 30,
+      "windowSeconds": 60,
+      "minGapMs": 0
+    },
+    "equibles": {
+      "cap": 70,
+      "windowSeconds": 86400,
+      "minGapMs": 0
+    },
+    "fred": {
+      "cap": 1,
+      "windowSeconds": 1,
+      "minGapMs": 1000
+    }
+  }
+}
