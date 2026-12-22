@@ -7,7 +7,7 @@ work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 gpg --batch --quiet --pinentry-mode loopback --passphrase-fd 3 --decrypt "$1" 3<<< "$BACKUP_PASSPHRASE" | tar -C "$work" -xzf -
 # stand-ins for what Supabase provides outside the public schema
 psql "$RESTORE_DB_URL" -q -v ON_ERROR_STOP=1 <<'SQL'
-do $$ declare r text; begin foreach r in array array['anon','authenticated','service_role'] loop
+do $$ declare r text; begin foreach r in array array['anon','authenticated','service_role','ombudsman_read','ombudsman_write'] loop
   if not exists (select 1 from pg_roles where rolname = r) then execute format('create role %I', r); end if; end loop; end $$;
 create schema if not exists extensions;
 create extension if not exists "uuid-ossp" schema extensions;
