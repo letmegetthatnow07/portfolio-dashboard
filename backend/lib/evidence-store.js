@@ -10,6 +10,17 @@ const ok = data => ({ state: 'OK', data, reason: null });
 const missing = reason => ({ state: 'MISSING', data: null, reason });
 const failed = reason => ({ state: 'FAILED', data: null, reason: redact(reason) });
 
+/** Length of a fact's period. Balance-sheet values have no start date (INSTANT). */
+function periodType({ period_start: from, period_end: to }) {
+  if (!from) return 'INSTANT';
+  const days = (Date.parse(to) - Date.parse(from)) / 86400000 + 1;
+  if (days >= 75 && days <= 105) return 'QUARTER';
+  if (days >= 165 && days <= 200) return 'HALF';
+  if (days >= 255 && days <= 290) return 'NINE_MONTHS';
+  if (days >= 340 && days <= 380) return 'ANNUAL';
+  return 'OTHER';
+}
+
 function client() {
   const url = process.env.SUPABASE_URL, key = process.env.SUPABASE_SERVICE_KEY;
   if (!url || !key) return null;
@@ -23,10 +34,12 @@ function createStore(sb = client()) {
     try { return await fn(); } catch (e) { return failed(e.message); }
   }
   const must = ({ data, error }) => { if (error) throw new Error(error.message); return data; };
-  async function all(build) {
+  async function all(build, orderBy = ['id']) {
     const rows = [];
     for (let from = 0; ; from += PAGE) {
-      const data = must(await build().order('id', { ascending: true }).range(from, from + PAGE - 1));
+      let q = build();
+      for (const col of orderBy) q = q.order(col, { ascending: true });
+      const data = must(await q.range(from, from + PAGE - 1));
       rows.push(...(data || []));
       if (!data || data.length < PAGE) return rows;
     }
@@ -39,7 +52,21 @@ function createStore(sb = client()) {
     return ok(rows.length);
   });
 
-  /** Latest usable fact per concept that was public by asOf and is not quarantined. */
+  /** Plain filtered read, all pages. orderBy must be a unique key of the table (most tables: id). */
+  const query = (table, { eq = {}, lte = {}, gte = {}, orderBy = ['id'] } = {}) => guard(async () => {
+    const rows = await all(() => {
+      let q = sb.from(table).select('*');
+      for (const [op, filters] of Object.entries({ eq, lte, gte })) for (const [col, val] of Object.entries(filters)) q = q[op](col, val);
+      return q;
+    }, orderBy);
+    return rows.length ? ok(rows) : missing(`no rows in ${table}`);
+  });
+
+  /**
+   * Latest fact per concept, period length and unit that was public by asOf and is not quarantined.
+   * A quarter is never overwritten by a year-to-date or annual figure; dimensional (segment) facts are left out.
+   * Keys look like "Revenue|QUARTER|USD". Each row keeps its own state: the caller must still check it.
+   */
   const getEvidenceDigest = (symbol, asOf) => guard(async () => {
     if (!Number.isFinite(Date.parse(asOf))) return failed('asOf is required');
     const rows = await all(() => sb.from('financial_facts').select('*').eq('symbol', symbol).lte('public_at', asOf));
@@ -48,8 +75,9 @@ function createStore(sb = client()) {
     const facts = {};
     const newer = (a, b) => (a.period_end || '').localeCompare(b.period_end || '') || Date.parse(a.public_at) - Date.parse(b.public_at);
     for (const r of rows) {
-      if (bad.has(r.hash)) continue;
-      if (!facts[r.concept] || newer(r, facts[r.concept]) > 0) facts[r.concept] = r;
+      if (bad.has(r.hash) || (r.dimensions && Object.keys(r.dimensions).length)) continue;
+      const key = `${r.concept}|${periodType(r)}|${r.unit || ''}`;
+      if (!facts[key] || newer(r, facts[key]) > 0) facts[key] = r;
     }
     return Object.keys(facts).length ? ok({ symbol, asOf, facts }) : missing('no facts stored');
   });
@@ -99,7 +127,7 @@ function createStore(sb = client()) {
     return must(await sb.rpc('reserve_calls', { p_provider: provider, p_window_start: windowStart, p_n: n, p_cap: cap })) === true;
   };
 
-  return { insert, getEvidenceDigest, getInsiderSummary, saveSnapshot, setFlag, getFlag, startRun, reserve };
+  return { insert, query, getEvidenceDigest, getInsiderSummary, saveSnapshot, setFlag, getFlag, startRun, reserve };
 }
 
-module.exports = { createStore, client };
+module.exports = { createStore, client, periodType };
