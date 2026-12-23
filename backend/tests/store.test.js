@@ -1,5 +1,5 @@
 'use strict';
-const { createStore } = require('../lib/evidence-store');
+const { createStore, periodType } = require('../lib/evidence-store');
 let pass = 0, fail = 0;
 const t = (ok, name, x) => { ok ? pass++ : (fail++, console.log('FAIL', name, x ?? '')); };
 // minimal stand-in for the supabase query builder
@@ -13,12 +13,20 @@ const fake = (tables, error = null) => ({
 });
 (async () => {
   const asOf = '2026-12-22T00:00:00Z';
-  const facts = [{ concept: 'Revenue', period_end: '2026-06-30', public_at: '2026-08-01', hash: 'a', value: 1 },
-    { concept: 'Revenue', period_end: '2026-09-30', public_at: '2026-11-01', hash: 'b', value: 2 }];
+  const q = { concept: 'Revenue', unit: 'USD' };
+  const facts = [{ ...q, period_start: '2026-04-01', period_end: '2026-06-30', public_at: '2026-08-01', hash: 'a', value: 1 },
+    { ...q, period_start: '2026-07-01', period_end: '2026-09-30', public_at: '2026-11-01', hash: 'b', value: 2 },
+    { ...q, period_start: '2026-01-01', period_end: '2026-09-30', public_at: '2026-11-01', hash: 'c', value: 7 },
+    { ...q, period_start: '2026-07-01', period_end: '2026-09-30', public_at: '2026-11-02', hash: 'd', value: 99, dimensions: { segment: 'x' } }];
+  const K = 'Revenue|QUARTER|USD';
   let s = createStore(fake({ financial_facts: facts }));
-  t((await s.getEvidenceDigest('T', asOf)).data.facts.Revenue.value === 2, 'latest period wins');
+  const d = (await s.getEvidenceDigest('T', asOf)).data.facts;
+  t(d[K].value === 2, 'latest quarter wins and a segment fact never replaces the total');
+  t(d['Revenue|NINE_MONTHS|USD'].value === 7, 'year-to-date is kept apart from the quarter');
+  t(periodType({ period_end: '2026-09-30' }) === 'INSTANT' && periodType({ period_start: '2025-10-01', period_end: '2026-09-30' }) === 'ANNUAL', 'period lengths');
+  t((await s.query('financial_facts')).data.length === 4 && (await createStore(fake({})).query('theses')).state === 'MISSING', 'query returns rows, or MISSING');
   s = createStore(fake({ financial_facts: facts, data_quarantine: [{ record_ref: 'b' }] }));
-  t((await s.getEvidenceDigest('T', asOf)).data.facts.Revenue.value === 1, 'quarantined fact is excluded');
+  t((await s.getEvidenceDigest('T', asOf)).data.facts[K].value === 1, 'quarantined fact is excluded');
   // hand calculation: 10 x 5 = 50; the unpriced sale is counted but not valued
   s = createStore(fake({ insider_transactions: [{ code: 'P', shares: 10, price: 5 }, { code: 'S', shares: 3, price: null }] }));
   const i = (await s.getInsiderSummary('T', asOf)).data;
