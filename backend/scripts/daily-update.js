@@ -34,7 +34,6 @@ const R = require('../lib/shared/returns');
 const { classifyInstrument, legacyInstrumentType } = require('../lib/shared/instrument');
 const { secGet, getCik } = require('../lib/shared/sec');
 const { sessionStatus, sessionDate } = require('../lib/market-calendar');
-const { rangeCheck } = require('../lib/range-score');          // side-by-side only: never changes a score or signal
 const { createStore } = require('../lib/evidence-store');
 
 const { createClient: createRedisClient }    = require('redis');
@@ -1684,6 +1683,8 @@ async function updateMarketData() {
         let rangeResult = null;
         if (!instrumentIsETF) {
           try {
+            // Loaded here, inside try: this trial feature must never be able to stop the daily run.
+            const { rangeCheck } = require('../lib/range-score');   // side-by-side only: never changes a score or signal
             rangeResult = rangeCheck({
               priceData, fundamentals, technicals, ratings, insiderData,
               hasNews: intradayNewsScore !== null, capex: secCapex, sbcMillions,
