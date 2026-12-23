@@ -34,6 +34,8 @@ const R = require('../lib/shared/returns');
 const { classifyInstrument, legacyInstrumentType } = require('../lib/shared/instrument');
 const { secGet, getCik } = require('../lib/shared/sec');
 const { sessionStatus, sessionDate } = require('../lib/market-calendar');
+const { rangeCheck } = require('../lib/range-score');          // side-by-side only: never changes a score or signal
+const { createStore } = require('../lib/evidence-store');
 
 const { createClient: createRedisClient }    = require('redis');
 const { createClient: createSupabaseClient } = require('@supabase/supabase-js');
@@ -43,6 +45,7 @@ const { createClient: createSupabaseClient } = require('@supabase/supabase-js');
 const SLEEP_BETWEEN_STOCKS_MS = 15000;
 const TODAY = sessionDate();   // New York session date
 const runIssues = [];   // problems collected for the end-of-run report
+const rangeRows = [];   // side-by-side verdicts, printed in the run summary
 let saveFailures = 0;   // Redis saves that failed: the run must NOT look successful if scores were calculated but not stored
 
 // ─── MARKET SESSION ──────────────────────────────────────────────────────────
@@ -356,7 +359,16 @@ class PriceAnalyzer {
           ? parseFloat((_peForPeg / _growthPeg).toFixed(2))
           : null;
 
+        const _num = v => typeof v === 'number' && Number.isFinite(v);
         return {
+          // Which provider fields really arrived (the values below turn an absent field into 0). Used by the range check.
+          has: {
+            roic:        _num(m.roicTTM) || _num(m.roiAnnual),
+            grossMargin: _num(m.grossMarginTTM) || _num(m.grossMarginAnnual),
+            rev3y:       _num(m.revenueGrowth3Y),
+            revYoY:      _num(m.revenueGrowthTTMYoy),
+            opMargin:    _num(m.operatingMarginTTM) && m.operatingMarginTTM > 0,
+          },
           roic:          (m.roicTTM || m.roiAnnual || 0) / 100,
           fcfMargin:     fcfMarginRaw,
           fcfMarginKnown,
@@ -1355,6 +1367,18 @@ async function fetchInsiderCached(symbol, storage) {
 
 // ─── MAIN PIPELINE ────────────────────────────────────────────────────────────
 
+/** Old and new verdict side by side, on the run's Summary page in GitHub Actions. */
+function writeRangeSummary(rows) {
+  if (!rows.length) return;
+  const text = r => r.verdict ?? (r.state === 'RANGE_SPANS_BANDS' ? `Unclear (${r.atLeast} to ${r.atMost})` : r.state);
+  const table = ['### Old and new verdicts (new one is a trial: no live signal uses it)', '',
+    '| Stock | Score today | Band today | New range | New verdict | Data % | Missing |', '|---|---|---|---|---|---|---|',
+    ...rows.map(r => `| ${r.symbol} | ${r.current.score.toFixed(2)} | ${r.current.band} | ${r.range ? `${r.range[0].toFixed(2)} to ${r.range[1].toFixed(2)}` : '-'} | ${text(r)} | ${r.coverage == null ? '-' : Math.round(r.coverage * 100)} | ${r.missing.join(', ') || '-'} |`)].join('\n');
+  logger.info(`\n${table}`);
+  try { if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${table}\n`); }
+  catch (e) { logger.warn(`Could not write the run summary: ${e.message}`); }
+}
+
 async function updateMarketData() {
   const storage  = new PortfolioStorage();
   const analyzer = new PriceAnalyzer();
@@ -1656,6 +1680,23 @@ async function updateMarketData() {
           }
         }
 
+        // ── Side-by-side range check (must run before fcfMargin is overwritten below) ──
+        let rangeResult = null;
+        if (!instrumentIsETF) {
+          try {
+            rangeResult = rangeCheck({
+              priceData, fundamentals, technicals, ratings, insiderData,
+              hasNews: intradayNewsScore !== null, capex: secCapex, sbcMillions,
+              scoreObj, earningsAdj: scoreObj.earnings_adj, marketRegime, scoringParams: SCORING_PARAMS,
+            });
+            rangeRows.push({ symbol: stock.symbol, ...rangeResult });
+            const saved = await createStore(supabase).saveSnapshot({ kind: 'range_shadow', symbol: stock.symbol, as_of: `${TODAY}T00:00:00Z`, payload: rangeResult });
+            if (saved.state !== 'OK') logger.warn(`  Range check not stored: ${saved.reason}`);
+          } catch (e) {
+            logger.warn(`  Range check failed for ${stock.symbol}: ${e.message} (scores unaffected)`);
+          }
+        }
+
         // B5 FIX: Capture raw GAAP FCF margin BEFORE mutating fundamentals.fcfMargin.
         // Previously the raw value was permanently overwritten, meaning Supabase
         // stored only the SBC-adjusted figure with no way to recover the GAAP original.
@@ -1934,6 +1975,7 @@ async function updateMarketData() {
     logger.info('║           EOD REGIME AUDIT COMPLETED                       ║');
     logger.info('╚════════════════════════════════════════════════════════════╝');
 
+    writeRangeSummary(rangeRows);
     if (saveFailures > 0) runIssues.push(`${saveFailures} Redis save(s) failed: scores were calculated but NOT stored`);
     ci.finish('EOD quality engine', runIssues, { 'Stocks in portfolio': stocks.length, 'Stocks with problems': runIssues.length });
     const client = await getRedisClient();
