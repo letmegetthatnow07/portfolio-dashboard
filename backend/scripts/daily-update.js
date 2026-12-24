@@ -367,6 +367,7 @@ class PriceAnalyzer {
             rev3y:       _num(m.revenueGrowth3Y),
             revYoY:      _num(m.revenueGrowthTTMYoy),
             opMargin:    _num(m.operatingMarginTTM) && m.operatingMarginTTM > 0,
+            opMarginValue: _num(m.operatingMarginTTM) ? m.operatingMarginTTM / 100 : null,
           },
           roic:          (m.roicTTM || m.roiAnnual || 0) / 100,
           fcfMargin:     fcfMarginRaw,
@@ -1371,8 +1372,8 @@ function writeRangeSummary(rows) {
   if (!rows.length) return;
   const text = r => r.verdict ?? (r.state === 'RANGE_SPANS_BANDS' ? `Unclear (${r.atLeast} to ${r.atMost})` : r.state);
   const table = ['### Old and new verdicts (new one is a trial: no live signal uses it)', '',
-    '| Stock | Score today | Band today | New range | New verdict | Data % | Missing |', '|---|---|---|---|---|---|---|',
-    ...rows.map(r => `| ${r.symbol} | ${r.current.score.toFixed(2)} | ${r.current.band} | ${r.range ? `${r.range[0].toFixed(2)} to ${r.range[1].toFixed(2)}` : '-'} | ${text(r)} | ${r.coverage == null ? '-' : Math.round(r.coverage * 100)} | ${r.missing.join(', ') || '-'} |`)].join('\n');
+    '| Stock | Score today | Band today | New range | New verdict | Data % | Missing | From SEC |', '|---|---|---|---|---|---|---|---|',
+    ...rows.map(r => `| ${r.symbol} | ${r.current.score.toFixed(2)} | ${r.current.band} | ${r.range ? `${r.range[0].toFixed(2)} to ${r.range[1].toFixed(2)}` : '-'} | ${text(r)} | ${r.coverage == null ? '-' : Math.round(r.coverage * 100)} | ${r.missing.join(', ') || '-'} | ${r.sources || '-'} |`)].join('\n');
   logger.info(`\n${table}`);
   try { if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${table}\n`); }
   catch (e) { logger.warn(`Could not write the run summary: ${e.message}`); }
@@ -1685,11 +1686,24 @@ async function updateMarketData() {
           try {
             // Loaded here, inside try: this trial feature must never be able to stop the daily run.
             const { rangeCheck } = require('../lib/range-score');   // side-by-side only: never changes a score or signal
+            // Trial inputs straight from SEC filings. They feed the trial column only.
+            const { fetchCashFlowTTM } = require('../lib/sec/cashflow');
+            const { fetchInsiderForm4 } = require('../lib/sec/form4');
+            const secCash = await fetchCashFlowTTM(stock.symbol, TODAY);
+            const form4 = await fetchInsiderForm4(stock.symbol, TODAY);
+            const form4Score = form4.state === 'OK'      // scored by the live insider rules, on verified trades
+              ? analyzer.calculateScore(priceData, { ...fundamentals }, technicals, ratings, null, form4, capexException).insider : null;
+            const sources = [
+              secCash.state === 'OK' ? `cash: SEC to ${secCash.periodEnd}, margin ${(100 * secCash.fcf / secCash.revenue).toFixed(0)}%` : `cash: ${secCash.reason}`,
+              form4.state === 'OK' ? `insiders: ${form4.buys} buys, ${form4.sales} sales` : `insiders: ${form4.reason}`,
+            ].join('; ');
             rangeResult = rangeCheck({
+              secCash, form4, form4Score,
               priceData, fundamentals, technicals, ratings, insiderData,
               hasNews: intradayNewsScore !== null, capex: secCapex, sbcMillions,
               scoreObj, earningsAdj: scoreObj.earnings_adj, marketRegime, scoringParams: SCORING_PARAMS,
             });
+            rangeResult.sources = sources;
             rangeRows.push({ symbol: stock.symbol, ...rangeResult });
             const saved = await createStore(supabase).saveSnapshot({ kind: 'range_shadow', symbol: stock.symbol, as_of: `${TODAY}T00:00:00Z`, payload: rangeResult });
             if (saved.state !== 'OK') logger.warn(`  Range check not stored: ${saved.reason}`);
