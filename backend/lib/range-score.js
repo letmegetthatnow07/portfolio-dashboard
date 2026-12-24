@@ -106,6 +106,17 @@ function fundPart(f, { capex, sbcMillions }, P) {
   return { lo, hi, coverage: +coverage.toFixed(6), missing };
 }
 
+/** Fill cash-flow figures from SEC filings (USD). Returns the same object when there is nothing usable. */
+function withSecCash(f, cash) {
+  if (cash?.state !== 'OK') return f;
+  const margin = cash.fcf / cash.revenue, op = f.has?.opMarginValue;
+  return {
+    ...f, fcfMargin: margin, fcfMarginKnown: true,
+    fcfYield: cash.fcf > 0 && f.marketCapM > 0 ? cash.fcf / 1e6 / f.marketCapM : null,
+    fcfConversion: op > 0 ? Math.min(1.5, margin / op) : f.fcfConversion,
+  };
+}
+
 function techPart(priceData, t) {
   const price = priceData?.price, missing = [];
   if (!t || !(price > 0)) return { lo: 0, hi: 10, coverage: 0, missing: ['price_history'] };
@@ -129,7 +140,10 @@ function rangeCheck(input) {
   const current = { score: scoreObj.total, band: scoreBand(scoreObj.total, marketRegime) };
   if (scoreObj._8kCriticalOverride) return { state: 'CRITICAL_EVENT', verdict: null, current, range: null, coverage: null, missing: [] };
 
-  const fund = fundPart(input.fundamentals, { capex: input.capex, sbcMillions: input.sbcMillions }, input.scoringParams);
+  const liveFund = fundPart(input.fundamentals, { capex: input.capex, sbcMillions: input.sbcMillions }, input.scoringParams);
+  const filled = withSecCash(input.fundamentals, input.secCash);
+  const fund = filled === input.fundamentals ? liveFund : fundPart(filled, { capex: input.capex, sbcMillions: input.sbcMillions }, input.scoringParams);
+  const form4 = input.form4?.state === 'OK' && isNum(input.form4Score);
   const ratingTotal = ['strongBuy', 'buy', 'hold', 'sell', 'strongSell'].reduce((s, k) => s + (input.ratings?.[k] || 0), 0);
   const insiderOk = !!input.insiderData && input.insiderData._source !== 'finnhub';   // that fallback invents dollar amounts
   const parts = {
@@ -137,7 +151,7 @@ function rangeCheck(input) {
     tech: { part: techPart(input.priceData, input.technicals) },
     rating: { value: ratingTotal > 0 ? scoreObj.rating : null },
     news: { value: input.hasNews ? scoreObj.news : null },
-    insider: { value: insiderOk ? scoreObj.insider : null },
+    insider: { value: form4 ? input.form4Score : insiderOk ? scoreObj.insider : null },
   };
   let p = v.weighted(Object.entries(PARAMS.scoringProfiles[PROFILE]).map(([key, weight]) => ({ key, weight, ...parts[key] })));
   if (isNum(input.earningsAdj) && input.earningsAdj !== 0) p = v.shiftBy(p, input.earningsAdj);
@@ -147,8 +161,8 @@ function rangeCheck(input) {
 
   // self-check against the live engine wherever there is nothing to disagree about
   const differs = (part, live) => part.missing.length === 0 && (Math.abs(part.lo - live) > 0.011 || Math.abs(part.hi - live) > 0.011);
-  if (differs(fund, scoreObj.fund) || differs(parts.tech.part, scoreObj.tech)) return { ...result, state: 'MISMATCH', verdict: null };
+  if (differs(liveFund, scoreObj.fund) || differs(parts.tech.part, scoreObj.tech)) return { ...result, state: 'MISMATCH', verdict: null };
   return result;
 }
 
-module.exports = { rangeCheck, fundPart, techPart };
+module.exports = { rangeCheck, fundPart, techPart, withSecCash };
