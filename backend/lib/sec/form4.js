@@ -44,32 +44,38 @@ function aggregate(filings, asOf) {
   return { state: 'OK', bought, rawBought, sold, cluster30d: recent.size, buys, sales, plannedRows, soldUSD, plannedUSD, _source: 'sec-form4' };
 }
 
+/** Every Form 4 filed since `since`, parsed. Throws if the list is incomplete, so callers never score a partial answer. */
+async function loadForm4(cik, since, { get = secGet, maxFilings = MAX_FILINGS } = {}) {
+  const top = (await get(`https://data.sec.gov/submissions/CIK${cik}.json`, { timeout: 20000 })).data;
+  const list = [], pages = [top.filings.recent];
+  const oldest = p => p.filingDate.reduce((a, b) => (a < b ? a : b), '9999');
+  for (const extra of top.filings.files || []) {
+    if (oldest(pages[pages.length - 1]) < since) break;
+    pages.push((await get(`https://data.sec.gov/submissions/${extra.name}`, { timeout: 20000 })).data);
+  }
+  for (const p of pages) p.form.forEach((form, i) => {
+    if ((form === '4' || form === '4/A') && p.filingDate[i] >= since) list.push({ form, filed: p.filingDate[i], acc: p.accessionNumber[i], doc: p.primaryDocument[i] });
+  });
+  if (list.length > maxFilings) throw new Error(`${list.length} filings: over the safety limit`);
+  const filings = [];
+  for (const f of list) {
+    await new Promise(r => setTimeout(r, GAP_MS));
+    const url = `https://www.sec.gov/Archives/edgar/data/${Number(cik)}/${f.acc.replace(/-/g, '')}/${f.doc.replace(/^xsl[^/]*\//, '')}`;
+    filings.push({ form: f.form, filed: f.filed, rows: parseForm4((await get(url, { timeout: 20000, responseType: 'text' })).data) });
+  }
+  return { filings, submissions: top };
+}
+
 async function fetchInsiderForm4(symbol, asOf, { get = secGet } = {}) {
   try {
     const cik = await getCik(symbol);
     if (!cik) return { state: 'MISSING', reason: 'no SEC company number' };
     const since = new Date(Date.parse(asOf) - 183 * DAY).toISOString().slice(0, 10);
-    const top = (await get(`https://data.sec.gov/submissions/CIK${cik}.json`, { timeout: 20000 })).data;
-    const list = [], pages = [top.filings.recent];
-    const oldest = p => p.filingDate.reduce((a, b) => (a < b ? a : b), '9999');
-    for (const extra of top.filings.files || []) {
-      if (oldest(pages[pages.length - 1]) < since) break;
-      pages.push((await get(`https://data.sec.gov/submissions/${extra.name}`, { timeout: 20000 })).data);
-    }
-    for (const p of pages) p.form.forEach((form, i) => {
-      if ((form === '4' || form === '4/A') && p.filingDate[i] >= since) list.push({ form, acc: p.accessionNumber[i], doc: p.primaryDocument[i] });
-    });
-    if (list.length > MAX_FILINGS) return { state: 'FAILED', reason: `${list.length} filings: over the safety limit` };
-    const filings = [];
-    for (const f of list) {
-      await new Promise(r => setTimeout(r, GAP_MS));
-      const url = `https://www.sec.gov/Archives/edgar/data/${Number(cik)}/${f.acc.replace(/-/g, '')}/${f.doc.replace(/^xsl[^/]*\//, '')}`;
-      filings.push({ form: f.form, rows: parseForm4((await get(url, { timeout: 20000, responseType: 'text' })).data) });
-    }
-    return { ...aggregate(filings, asOf), filings: list.length };
+    const { filings } = await loadForm4(cik, since, { get });
+    return { ...aggregate(filings, asOf), filings: filings.length };
   } catch (e) {
     return { state: 'FAILED', reason: e.response?.status ? `SEC answered ${e.response.status}` : e.message };
   }
 }
 
-module.exports = { parseForm4, aggregate, fetchInsiderForm4 };
+module.exports = { parseForm4, aggregate, loadForm4, fetchInsiderForm4 };
