@@ -179,7 +179,17 @@ async function main() {
     const inputs = await mb.fetchInputs(symbol, token, fmpKey);
     if (mb.isEtfProfile(inputs.profile)) return { result: mb.screen({ symbol, profile: inputs.profile, isETF: true, source, held }) };   // consistent NOT_APPLICABLE in every store
     await ensureSector(mb.sectorKeyFor(stock?.industry, stock?.sector, inputs.profile.finnhubIndustry, inputs.profile.fmpIndustry, inputs.profile.fmpSector));
-    const result = mb.screen({ symbol, ...inputs, stock, filing, earnings, sectorHealth: sectorData, surprises, prev, source, held });
+    const args = { symbol, ...inputs, stock, filing, earnings, sectorHealth: sectorData, surprises, prev, source, held };
+    let result = mb.screen(args);
+    // A passing name with no stored price trend gets it from daily bars (same per-run cap as the timing overlay).
+    if (result.status === 'PASS' && result.timing === 'UNVERIFIED' && timingLeft > 0) {
+      try {
+        const got = await mb.fetchBars(symbol, barKeys);
+        timingLeft--;
+        if (got) result = mb.screen({ ...args, priceBars: got.bars });
+        if (got?.source === 'polygon') await mb.sleep(POLY_SLEEP_MS);
+      } catch (e) { console.warn(`  price trend ${symbol}: ${e.message}`); }
+    }
     // Advisory entry-timing overlay for names that pass; refreshed weekly (Polygon, then FMP)
     if (result.status === 'PASS' && timingLeft > 0) {
       try {
