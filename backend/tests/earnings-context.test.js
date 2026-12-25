@@ -40,20 +40,16 @@ t(streak2.blockDays > 35, '2-miss streak blocks adds for longer (90d window)');
 // execution score
 t(ctx([Q(10, 105)]).executionScore === 100 && ctx([Q(10, 95)]).executionScore === 0 && ctx([Q(10, 100)]).executionScore === 50, 'execution score: +5% =100, -5% =0, in line =50');
 t(ctx([Q(300, 95), Q(200, 95), Q(100, 105), Q(10, 105)]).executionScore > 50, 'recent beats outweigh older misses');
-// guidance
-const withGuide = d => A({ surprises: { quarters: [Q(10, 102)] }, event: { gemini: { guidance_direction: d } }, now });
-t(withGuide('lowered').compositePoints < ctx([Q(10, 102)]).compositePoints && withGuide('lowered').blockAdds, 'lowered guidance lowers points and blocks adds even after a beat');
-t(withGuide('raised').compositePoints > ctx([Q(10, 102)]).compositePoints, 'raised guidance adds points');
+// AI readings of a release (guidance, beat/miss) must have no effect at all
+for (const d of ['lowered', 'raised']) t(JSON.stringify(A({ surprises: { quarters: [Q(10, 102)] }, event: { gemini: { guidance_direction: d } }, now })) === JSON.stringify(A({ surprises: { quarters: [Q(10, 102)] }, now })), `AI guidance "${d}" is ignored`);
 // EPS secondary
 t(ctx([Q(10, 102, 100, 1.1, 1)]).compositePoints > ctx([Q(10, 102, 100, 1, 1)]).compositePoints && ctx([Q(10, 102, 100, 0.9, 1)]).compositePoints < ctx([Q(10, 102, 100, 1, 1)]).compositePoints, 'EPS beat/miss nudges, secondary to revenue');
 // EPS beat WITH a revenue miss is low quality: no EPS credit, flagged
 const lq = ctx([Q(10, 96, 100, 1.1, 1)]), noEps = ctx([Q(10, 96, 100, 1, 1)]);
 t(lq.compositePoints === noEps.compositePoints && lq.flags.some(f => f.code === 'LOW_QUALITY_BEAT'), 'EPS beat + revenue miss: no EPS credit, LOW_QUALITY_BEAT flagged');
 t(ctx([Q(10, 102, 100, 1.1, 1)]).compositePoints > ctx([Q(10, 102, 100, 1, 1)]).compositePoints, 'EPS beat WITH a revenue beat still earns the EPS credit');
-// LLM-only fallback: half weight, cannot block on its own
-const llm = (rb, eb) => A({ event: { date: ago(10), gemini: { revenue_beat: rb, eps_beat: eb } }, now });
-t(llm(true, true).source === 'LLM' && llm(true, true).compositePoints > 0 && llm(true, true).compositePoints < ctx([Q(10, 102)]).compositePoints + 0.0001, 'LLM-only beat: positive but half weight');
-t(!llm(false, true).blockAdds && llm(false, false).blockAdds, 'LLM-only: a revenue miss alone does not block; revenue AND EPS miss does');
+// with no reported numbers, an AI beat/miss reading gives no result
+for (const pair of [[true, true], [false, false]]) { const x = A({ event: { date: ago(10), gemini: { revenue_beat: pair[0], eps_beat: pair[1] } }, now }); t(x.source === 'NONE' && x.compositePoints === 0 && !x.blockAdds && x.flags.length === 0, `AI-only reading ${pair} is inert`); }
 // empty / junk input never throws
 let threw = false;
 try { A(); A({ surprises: { quarters: [null, {}, { date: 'x' }, { date: ago(5), revenueActual: 'a' }] }, event: { gemini: null }, now }); A({ surprises: 5, event: 'x' }); } catch (e) { threw = true; }
