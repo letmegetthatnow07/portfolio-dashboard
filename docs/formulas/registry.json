@@ -1176,9 +1176,9 @@
   },
   {
    "id": "EC-ASSESS",
-   "version": 1,
+   "version": 2,
    "name": "assessEarningsContext",
-   "statement": "points, streaks and add-block from the latest reports",
+   "statement": "points, streaks and add-block from reported numbers only (no AI input)",
    "inputs": "quarters, clock",
    "output": "object",
    "onMissing": "source NONE",
@@ -1262,7 +1262,6 @@
         "text": "Revenue missed estimates 2 quarters in a row. Demand is running below what analysts expect."
        }
       ],
-      "guidance": null,
       "highExpectations": false
      }
     },
