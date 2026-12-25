@@ -12,12 +12,12 @@ const SIGNAL_CFG = {
   STRONG_BUY: {
     color: '#2563eb', label: 'Strong Buy', tier: 'bull',
     action: 'Add to or initiate a full position.',
-    why: 'Score ≥ 8.5 — exceptional business quality, attractive valuation, and positive momentum. Highest-conviction entry point.',
+    why: `Score ≥ ${PARAMS.scoreBands.strongBuy.default} (${PARAMS.scoreBands.strongBuy.BEAR} in a bear market) — exceptional business quality, attractive valuation, and positive momentum. Highest-conviction entry point.`,
   },
   BUY: {
     color: '#3b82f6', label: 'Buy', tier: 'bull',
     action: 'Consider adding to the position.',
-    why: 'Score ≥ 7.5 — strong fundamentals with reasonable entry. Quality compounder at a fair or better price.',
+    why: `Score ≥ ${PARAMS.scoreBands.buy.default} (${PARAMS.scoreBands.buy.STRESSED} when stressed, ${PARAMS.scoreBands.buy.BEAR} in a bear market) — strong fundamentals with reasonable entry.`,
   },
   ADD: {
     color: '#059669', label: 'Add', tier: 'bull',
@@ -32,12 +32,12 @@ const SIGNAL_CFG = {
   SPRING_CANDIDATE: {
     color: '#10b981', label: 'Spring ~', tier: 'bull',
     action: 'Watch for spring confirmation — early recovery underway.',
-    why: 'Stock dipped below its trend on a quality name and is beginning to recover. Wait for Day ${PARAMS.spring.days} before adding.',
+    why: `Stock dipped below its trend on a quality name and is beginning to recover. Wait for Day ${PARAMS.spring.days} before adding.`,
   },
   HOLD: {
     color: '#6b7280', label: 'Hold', tier: 'flat',
     action: 'Maintain your position. No action warranted.',
-    why: 'Score in the HOLD band (4.5–7.5). Business quality is adequate but no catalyst for adding or reducing.',
+    why: `Score in the HOLD band (${PARAMS.scoreBands.hold}–${PARAMS.scoreBands.buy.default}). Business quality is adequate but no catalyst for adding or reducing.`,
   },
   NORMAL: {
     color: '#6b7280', label: 'Hold', tier: 'flat',
@@ -909,7 +909,7 @@ const DetailPanel = ({ stock }) => {
                       positive={stock.score_fund != null ? stock.score_fund >= 6 : undefined} />
                     {fcfYieldPct != null && (() => {
                       const fy = (stock.fcf_yield != null ? stock.fcf_yield : 0);
-                      const adj = fy > 0.06 ? +0.7 : fy > 0.04 ? +0.4 : fy > 0.025 ? +0.1 : fy > 0.015 ? 0 : fy > 0.008 ? -0.8 : -1.8;
+                      const adj = (PARAMS.layer1.FCF_YIELD_ADJ.find(([min]) => fy > min) || [0, PARAMS.layer1.FCF_YIELD_ADJ_FLOOR])[1];
                       const adjLabel = adj > 0 ? `+${adj.toFixed(1)} pts (cheap)` : adj < 0 ? `${adj.toFixed(1)} pts (expensive)` : '±0 (fair)';
                       return (
                         <FundRow label="  ↳ Valuation adj (in quality)"
@@ -1868,11 +1868,11 @@ const EnhancedPortfolioDashboard = () => {
             { label: 'Spring Confirmed', color: '#047857', desc: 'Quality stock recovering from oversold dip. Best contrarian entry.' },
             { label: 'Spring Candidate', color: '#10b981', desc: 'Early dip recovery. Watch for Day 3 confirmation before adding.' },
             { label: 'Add', color: '#059669', desc: 'Accumulation zone: positive alpha + solid score + momentum.' },
-            { label: 'Hold', color: '#6b7280', desc: 'Score 4.5-7.5 with no directional signal. Let the compounder compound.' },
+            { label: 'Hold', color: '#6b7280', desc: `Score ${PARAMS.scoreBands.hold}-${PARAMS.scoreBands.buy.default} with no directional signal. Let the compounder compound.` },
             { label: 'Watch', color: '#d97706', desc: '3-week score decline. Do not add. Thesis review warranted.' },
             { label: 'Trim 25%', color: '#ea580c', desc: 'Material deterioration. Reduce position, lock partial gains.' },
-            { label: 'Reduce', color: '#dc2626', desc: 'Score below 4.5 with W3 confirmed. Structural decline, not a blip.' },
-            { label: 'Sell / Decay', color: '#991b1b', desc: 'Score below 3.5 + W4 or critical event. Exit in tax-efficient manner.' },
+            { label: 'Reduce', color: '#dc2626', desc: `Score below ${PARAMS.scoreBands.hold} with W3 confirmed. Structural decline, not a blip.` },
+            { label: 'Sell / Decay', color: '#991b1b', desc: `Score below ${PARAMS.scoreBands.reduce} + W4 or critical event. Exit in tax-efficient manner.` },
           ].map(({ label, color, desc }) => (
             <div key={label} style={{ display: 'flex', alignItems: 'flex-start', gap: 6 }}>
               <span style={{ width: 8, height: 8, borderRadius: '50%', background: color, flexShrink: 0, marginTop: 3 }} />

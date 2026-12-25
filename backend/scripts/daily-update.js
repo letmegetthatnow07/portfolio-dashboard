@@ -731,7 +731,7 @@ class PriceAnalyzer {
       }
 
       const fcfYieldMoatAdj = fundamentals.fcfYield != null
-        ? (fundamentals.fcfYield < 0.02 ? -1.0 : fundamentals.fcfYield > 0.05 ? 1.0 : 0)
+        ? (fundamentals.fcfYield < SCORING_PARAMS.MOAT_FCF_YIELD.low ? -1.0 : fundamentals.fcfYield > SCORING_PARAMS.MOAT_FCF_YIELD.high ? 1.0 : 0)
         : 0;
 
       const rawMoat = (roicVsHurdleS * 0.30) + (gmS * 0.25) + (cagrS * 0.25) + (fcfConvS * 0.20);
@@ -751,12 +751,7 @@ class PriceAnalyzer {
       // Small modifier (+0.7 to -1.8). Quality stays primary but price matters too.
       if (fundamentals.fcfYield != null) {
         const fy = fundamentals.fcfYield;
-        const valuationAdj = fy > 0.06  ? +0.7
-                           : fy > 0.04  ? +0.4
-                           : fy > 0.025 ? +0.1
-                           : fy > 0.015 ?  0
-                           : fy > 0.008 ? -0.8
-                           : -1.8;
+        const valuationAdj = (SCORING_PARAMS.FCF_YIELD_ADJ.find(([min]) => fy > min) || [0, SCORING_PARAMS.FCF_YIELD_ADJ_FLOOR])[1];
         const _preValFundScore = fundScore;
         fundScore = Math.max(0, Math.min(10, fundScore + valuationAdj));
         if (Math.abs(valuationAdj) >= 0.4) {

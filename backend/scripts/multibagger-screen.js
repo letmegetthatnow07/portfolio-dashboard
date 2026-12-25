@@ -21,6 +21,7 @@
  * Writes: Redis multibagger_screen, watchlist (statuses), sector_health, sector_fundamentals
  * ETFs are skipped: this screen is for individual operating companies only.
  */
+const { getCik } = require('../lib/shared/sec');
 const path = require('path');
 require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
 const { createClient } = require('redis');
@@ -133,20 +134,20 @@ async function main() {
 
   // Sector FUNDAMENTAL leg: median growth of representative constituents (weekly).
   // History gets one entry per refresh (>= 7 days apart by construction) and feeds the repeated-reading rule for BROKEN.
-  async function ensureSectorFund(etf) {
-    const fc = sectorFund.data[etf];
+  async function ensureSectorFund(etf, members = mb.constituentsFor(etf), cacheKey = etf) {
+    const fc = sectorFund.data[cacheKey];
     if (fc && Date.now() - new Date(fc.asOf).getTime() < 7 * DAY) return fc.assessment;
     const metrics = [];
-    for (const sym of mb.constituentsFor(etf)) {
+    for (const sym of members) {
       try { const j = await mb.finnhub('/stock/metric', { symbol: sym, metric: 'all' }, token); if (j?.metric) metrics.push(j.metric); } catch (e) { console.warn(`  sector ${etf}/${sym}: ${e.message}`); }
       await mb.sleep(1300);
     }
-    const history = fc?.history || [];
+    const history = fc?.history || [...(sectorFund.data[etf]?.history || [])];   // a new own-excluded group keeps the group's past readings
     const assessment = mb.assessSectorFundamentals(metrics, history, { cyclical: mb.isCyclicalKey(etf) });
     if (assessment && assessment.label !== 'UNKNOWN') {
       history.push({ asOf: new Date().toISOString(), medFwdEps: assessment.medFwdEps ?? null, medRevYoY: assessment.medRevYoY ?? null, rawBroken: !!assessment.rawBroken });
     }
-    sectorFund.data[etf] = { asOf: new Date().toISOString(), assessment, history: history.slice(-12) };
+    sectorFund.data[cacheKey] = { asOf: new Date().toISOString(), assessment, history: history.slice(-12) };
     return assessment;
   }
   // Sector PRICE leg (daily) + fundamentals leg (weekly) -> one cached entry per ETF.
@@ -175,11 +176,24 @@ async function main() {
     sectorCache.data[etf] = entry; sectorData[etf] = entry;
   }
 
+  /** A company is never part of its own comparison group (matched by SEC company number, so share classes count too). */
+  async function sectorHealthFor(symbol, key) {
+    if (!key || !sectorData[key]) return sectorData;
+    const cik = async s => { try { return await getCik(s); } catch (_) { return null; } };
+    const members = mb.constituentsFor(key), own = await cik(symbol), others = [];
+    for (const m of members) if (m !== symbol && !(own && (await cik(m)) === own)) others.push(m);
+    if (others.length === members.length) return sectorData;
+    let fund = null;
+    try { fund = await ensureSectorFund(key, others, `${key}~${symbol}`); } catch (e) { console.warn(`  sector ${key} without ${symbol}: ${e.message}`); }
+    return { ...sectorData, [key]: { ...sectorData[key], fund } };
+  }
+
   async function runOne(symbol, stock, source, prev, held, filing, earnings, surprises) {
     const inputs = await mb.fetchInputs(symbol, token, fmpKey);
     if (mb.isEtfProfile(inputs.profile)) return { result: mb.screen({ symbol, profile: inputs.profile, isETF: true, source, held }) };   // consistent NOT_APPLICABLE in every store
-    await ensureSector(mb.sectorKeyFor(stock?.industry, stock?.sector, inputs.profile.finnhubIndustry, inputs.profile.fmpIndustry, inputs.profile.fmpSector));
-    const args = { symbol, ...inputs, stock, filing, earnings, sectorHealth: sectorData, surprises, prev, source, held };
+    const sectorKey = mb.sectorKeyFor(stock?.industry, stock?.sector, inputs.profile.finnhubIndustry, inputs.profile.fmpIndustry, inputs.profile.fmpSector);
+    await ensureSector(sectorKey);
+    const args = { symbol, ...inputs, stock, filing, earnings, sectorHealth: await sectorHealthFor(symbol, sectorKey), surprises, prev, source, held };
     let result = mb.screen(args);
     // A passing name with no stored price trend gets it from daily bars (same per-run cap as the timing overlay).
     if (result.status === 'PASS' && result.timing === 'UNVERIFIED' && timingLeft > 0) {

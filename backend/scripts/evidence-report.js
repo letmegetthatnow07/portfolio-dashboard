@@ -8,6 +8,8 @@ const path = require('path');
 const { secGet, getCik } = require('../lib/shared/sec');
 const { loadForm4 } = require('../lib/sec/form4');
 const E = require('../lib/sec/evidence');
+const { peerComparison } = require('../lib/sec/peers');
+const peerCache = new Map();
 
 function symbolsToCheck(env, csv) {
   const typed = (env || '').split(',').map(s => s.trim().toUpperCase()).filter(Boolean);
@@ -21,7 +23,7 @@ const pct = v => (v == null ? '-' : `${(100 * v).toFixed(1)}%`);
 const bn = v => `$${(v / 1e9).toFixed(2)}bn`;
 const why = e => (e.response?.status ? `SEC answered ${e.response.status}` : e.message);
 
-async function report(symbol, asOf, { get = secGet, cikOf = getCik } = {}) {
+async function report(symbol, asOf, { get = secGet, cikOf = getCik, cache = peerCache, minPeers } = {}) {
   const lines = [`### ${symbol}`];
   const cik = await cikOf(symbol);
   if (!cik) return lines.concat('- No SEC company number (normal for some funds).').join('\n');
@@ -46,6 +48,14 @@ async function report(symbol, asOf, { get = secGet, cikOf = getCik } = {}) {
   if (b.margins) lines.push(`- Operating cash margin ${pct(b.margins.ocf)} (year earlier ${pct(b.marginsYearAgo?.ocf)}); free cash margin ${pct(b.margins.fcf)} (year earlier ${pct(b.marginsYearAgo?.fcf)})`);
   lines.push(`- Gross margin ${pct(b.grossMargin?.value)} (year earlier ${pct(b.grossMarginYearAgo?.value)}). No score: it needs comparable companies first.`);
   lines.push(`- Diluted share count change in a year: ${pct(b.dilution?.change)}`);
+  try {
+    const p = await peerComparison({ cik, sic: submissions.sic, asOf }, { get, cache, ...(minPeers ? { minPeers } : {}) });
+    const row = (name, x) => `| ${name} | ${pct(x.own)} | ${pct(x.q1)} | ${pct(x.median)} | ${pct(x.q3)} | ${x.percentile ?? '-'} | ${x.count} |`;
+    if (p.state !== 'OK') lines.push(`- Comparison group (same industry code): ${p.state}, ${p.reason}${p.count != null ? ` (found ${p.count})` : ''}`);
+    else lines.push('', `Comparison with other SIC ${submissions.sic} filers, quarter ${p.quarter} (trial: nothing scores it yet)`, '',
+      '| Measure | This company | Lower quarter | Middle | Upper quarter | Percentile | Peers |', '|---|---|---|---|---|---|---|',
+      row('Revenue growth on a year earlier', p.growth), ...(p.margin ? [row('Gross margin', p.margin)] : []), '');
+  } catch (e) { lines.push(`- Comparison group: not available (${why(e)})`); }
 
   try {
     const since = new Date(Date.parse(asOf) - 4 * 183 * 86400000).toISOString().slice(0, 10);

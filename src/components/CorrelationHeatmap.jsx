@@ -1,16 +1,17 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import './CorrelationHeatmap.css';
+import PARAMS from '../shared/params.json';
 
 // ── Colour scale ──────────────────────────────────────────────────────────────
 function getCellStyle(value) {
   if (value === 1)    return { background: '#ebe9e3', color: 'transparent', cursor: 'default', bandColor: null, bandLabel: 'diagonal' };
   if (value === null) return { background: '#f0efe9', color: '#c4c2ba',    cursor: 'default', bandColor: null, bandLabel: 'no data' };
-  if (value >= 0.85)  return { background: '#7f1d1d', color: '#fecaca', bandColor: '#fca5a5', bandLabel: 'Extreme' };
-  if (value >= 0.75)  return { background: '#b91c1c', color: '#fff',    bandColor: '#f87171', bandLabel: 'High' };
-  if (value >= 0.65)  return { background: '#ea580c', color: '#fff',    bandColor: '#fb923c', bandLabel: 'Flagged' };
-  if (value >= 0.30)  return { background: '#dddbd3', color: '#374151', bandColor: '#9ca3af', bandLabel: 'Mild' };
-  if (value >= -0.30) return { background: '#d1fae5', color: '#065f46', bandColor: '#34d399', bandLabel: 'Uncorrelated' };
+  if (value >= PARAMS.correlation.extreme) return { background: '#7f1d1d', color: '#fecaca', bandColor: '#fca5a5', bandLabel: 'Extreme' };
+  if (value >= PARAMS.correlation.high) return { background: '#b91c1c', color: '#fff',    bandColor: '#f87171', bandLabel: 'High' };
+  if (value >= PARAMS.correlation.flag) return { background: '#ea580c', color: '#fff',    bandColor: '#fb923c', bandLabel: 'Flagged' };
+  if (value >= PARAMS.correlation.mild) return { background: '#dddbd3', color: '#374151', bandColor: '#9ca3af', bandLabel: 'Mild' };
+  if (value >= -PARAMS.correlation.mild) return { background: '#d1fae5', color: '#065f46', bandColor: '#34d399', bandLabel: 'Uncorrelated' };
   return                     { background: '#a7f3d0', color: '#064e3b', bandColor: '#059669', bandLabel: 'Hedge' };
 }
 

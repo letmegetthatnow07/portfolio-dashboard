@@ -82,11 +82,12 @@ function fundPart(f, { capex, sbcMillions }, P) {
   const hurdle = hRoic ? known(c(((f.roic - 0.15) / 0.10) * 10)) : UNKNOWN;
   if (yieldUnknown) missing.push('fcf_yield');
   // A cash-burning company gets no yield adjustment in the live formula. Mirrored here on purpose; flagged for a decision.
-  const moatYield = hasYield ? known(f.fcfYield < 0.02 ? -1 : f.fcfYield > 0.05 ? 1 : 0) : yieldUnknown ? [-1, 1] : known(0);
+  const moatYield = hasYield ? known(f.fcfYield < P.MOAT_FCF_YIELD.low ? -1 : f.fcfYield > P.MOAT_FCF_YIELD.high ? 1 : 0) : yieldUnknown ? [-1, 1] : known(0);
   const moat = [0, 1].map(i => c(parseFloat((hurdle[i] * 0.30 + moatGm[i] * 0.25 + cagrS[i] * 0.25 + conv[i] * 0.20
     - sbcPenalty[1 - i] + moatYield[i]).toFixed(1))));
   const fy = f.fcfYield;
-  const valAdj = hasYield ? known(fy > 0.06 ? 0.7 : fy > 0.04 ? 0.4 : fy > 0.025 ? 0.1 : fy > 0.015 ? 0 : fy > 0.008 ? -0.8 : -1.8) : yieldUnknown ? [-1.8, 0.7] : known(0);
+  const adjFor = y => (P.FCF_YIELD_ADJ.find(([min]) => y > min) || [0, P.FCF_YIELD_ADJ_FLOOR])[1];
+  const valAdj = hasYield ? known(adjFor(fy)) : yieldUnknown ? [P.FCF_YIELD_ADJ_FLOOR, P.FCF_YIELD_ADJ[0][1]] : known(0);
 
   const outcomes = [];
   for (const h of branches(hyper)) for (const p of branches(peak)) {

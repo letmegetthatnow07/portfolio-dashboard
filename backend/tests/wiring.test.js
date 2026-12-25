@@ -54,7 +54,7 @@ t(mb.PARAMS.EXIT_TAX === PARAMS.tax.exitTax || process.env.CGT_RATE, 'multibagge
 // every PARAMS.a.b reference in live code exists in params.json
 const missing = [];
 for (const f of [...LIVE, 'backend/lib/shared/score-band.js']) {
-  for (const m of read(f).matchAll(/PARAMS\.(\w+)\.(\w+)/g)) {
+  for (const m of read(f).matchAll(/\bPARAMS\.(\w+)\.(\w+)/g)) {
     if (!(m[1] in PARAMS) || !(m[2] in PARAMS[m[1]])) missing.push(`${f}: PARAMS.${m[1]}.${m[2]}`);
   }
 }

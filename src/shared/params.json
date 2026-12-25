@@ -178,6 +178,8 @@
     "shockRules": false,
     "systemHalt": false
   },
+  "correlation": {"mild": 0.3, "flag": 0.65, "high": 0.75, "extreme": 0.85},
+  "peers": {"minPeers": 8, "note": "Fewest other companies with matched figures before a comparison is shown."},
   "shock": {
     "spyMove": 0.03,
     "volDays": 5,
@@ -230,6 +232,9 @@
     }
   },
   "layer1": {
+    "FCF_YIELD_ADJ": [[0.06, 0.7], [0.04, 0.4], [0.025, 0.1], [0.015, 0], [0.008, -0.8]],
+    "FCF_YIELD_ADJ_FLOOR": -1.8,
+    "MOAT_FCF_YIELD": {"low": 0.02, "high": 0.05},
     "ROIC_FLOOR": 0.08,
     "ROIC_RANGE": 0.22,
     "FCF_MARGIN_DIVISOR": 0.15,

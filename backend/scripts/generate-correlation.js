@@ -441,7 +441,7 @@ async function runCorrelationEngine() {
   //   WEAK_SIGNAL — winnerScore  < 4: winner identified but evidence is thin
   //   MONITOR     — tied, blocked, or insufficient data: no recommendation yet
 
-  const THRESHOLD      = 0.65;
+  const THRESHOLD      = PARAMS.correlation.flag;
   const MIN_ALPHA_EDGE = 2.0;   // % — minimum meaningful alpha difference (G5)
   const MIN_DATA_ROWS  = 21;    // days of Supabase history required (G2)
   const insights = [];
@@ -467,7 +467,7 @@ async function runCorrelationEngine() {
       const basePayload = {
         pair:        [t1, t2],
         correlation: corr,
-        corrTier:    corr >= 0.85 ? 'extreme' : corr >= 0.75 ? 'high' : 'moderate',
+        corrTier:    corr >= PARAMS.correlation.extreme ? 'extreme' : corr >= PARAMS.correlation.high ? 'high' : 'moderate',
         t1Stats:     s1 || null,
         t2Stats:     s2 || null,
       };
