@@ -13,10 +13,10 @@ const metric = (o = {}) => ({
   'totalDebt/totalEquityAnnual': 0.3, revenueGrowth3Y: 25, revenueGrowthTTMYoy: 25, epsGrowth3Y: 28, peTTM: 20, psTTM: 4,
   roicTTM: 25, grossMarginTTM: 65, grossMargin5Y: 65, operatingMarginTTM: 25, operatingMargin5Y: 25, netProfitMarginTTM: 20,
   freeCashFlowMarginTTM: 15, marketCapitalization: 100000, netInterestCoverageTTM: 30,
-  totalDebtAnnual: 500, cashAndEquivalentsAnnual: 2000, bookValuePerShareAnnual: 10, ...o,
+  '52WeekPriceReturnDaily': 20, totalDebtAnnual: 500, cashAndEquivalentsAnnual: 2000, bookValuePerShareAnnual: 10, ...o,
 });
 const SEC_OK = { XLK: { price: { priceOk: true }, fund: { label: 'OK', medRevYoY: 0.1 } } };
-const quality = (o = {}) => ({ symbol: 'T', instrument_type: 'Stock', current_price: 100, industry: 'Software', score_fund: 8, signal: 'HOLD', score_insider: 5, score_rating: 7, ...o });
+const quality = (o = {}) => ({ symbol: 'T', instrument_type: 'Stock', current_price: 100, sma200: 95, industry: 'Software', score_fund: 8, signal: 'HOLD', score_insider: 5, score_rating: 7, ...o });
 /** Screen the base stock with overrides. `m` overrides metric fields, `q` overrides the quality-engine record (null = none). */
 function S({ m = {}, q = {}, est, prev = null, held = true, source, sector = SEC_OK, profile = {}, surprises = null, earnings = null } = {}) {
   return mb.screen({
