@@ -31,5 +31,13 @@ t(r.state === 'OK' && r.bought === 0 && r.sold === 0, 'checked and found nothing
 t(aggregate([{ form: '4', rows: parseForm4(doc(tx('P', '2026-12-10', 100, ''))) }], '2026-12-23').state === 'FAILED', 'no price is never $1');
 r = aggregate([{ form: '4', rows: parseForm4(doc(tx('P', '2026-12-10', 100, 50))) }, { form: '4/A', rows: parseForm4(doc(tx('P', '2026-12-10', 80, 50))) }], '2026-12-23');
 t(r.rawBought === 4000, 'a correction replaces the original', r);
+r = cashFlowTTM(facts({ ...noCapex, PaymentsToAcquireSomethingElse: series(100, 120, 70) }), '2026-12-23');
+t(r.state === 'MISSING' && r.reason.includes('PaymentsToAcquireSomethingElse (to 2026-09-30)'), 'unmapped field is named, not used', r);
+// Alphabet's own figures (Q3 2026 release, $ millions): 12 months = 179,551 - 159,804 = 19,747
+const g = (fy, cur, prev) => series(fy, cur, prev);
+r = cashFlowTTM(facts({ NetCashProvidedByUsedInOperatingActivities: g(164713, 127149, 112311), PaymentsToAcquirePropertyPlantAndEquipment: g(91447, 131953, 63596), Revenues: g(402836, 357269, 289007) }), '2026-12-23');
+t(r.state === 'OK' && r.ocf === 179551 && r.capex === 159804 && r.fcf === 19747, 'matches Alphabet published trailing figures', r);
+r = aggregate([{ form: '4', rows: parseForm4(doc(tx('S', '2026-11-01', 10, 60), '<aff10b5One>1</aff10b5One>')) }], '2026-12-23');
+t(r.plannedRows === 1 && r.plannedUSD === 600 && r.soldUSD === 600, 'planned sales are reported at full value', r);
 console.log(fail ? `FAILED ${fail}` : `OK: ${pass} sec-trial tests passed`);
 process.exit(fail ? 1 : 0);
