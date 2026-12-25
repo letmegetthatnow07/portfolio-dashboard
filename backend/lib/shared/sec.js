@@ -5,7 +5,8 @@
  */
 const axios = require('axios');
 
-const MIN_GAP_MS = 150;
+const { PARAMS } = require('./params');
+const MIN_GAP_MS = PARAMS.providers.sec.minGapMs;   // one SEC pace for the whole repo
 let _last = 0, _map = null, _loading = null, _warned = false;
 
 function userAgent() {

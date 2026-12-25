@@ -7,7 +7,7 @@ let pass = 0, fail = 0;
 const t = (ok, name, x) => { ok ? pass++ : (fail++, console.log('FAIL', name, JSON.stringify(x) ?? '')); };
 
 const src = fs.readFileSync(path.join(__dirname, '../scripts/daily-update.js'), 'utf8');
-const P = new Function(`return ${src.match(/const SCORING_PARAMS = (\{[\s\S]*?\n\});/)[1]}`)();
+const P = PARAMS.layer1;
 const method = src.slice(src.indexOf('  calculateScore('), src.indexOf('  getSignal(score'));
 const quiet = { info() {}, warn() {}, error() {} };
 const engine = new Function('SCORING_PARAMS', 'PARAMS', 'applyWeights', 'coverageOf', 'logger', `return ({ ${method} })`)(P, PARAMS, applyWeights, coverageOf, quiet);

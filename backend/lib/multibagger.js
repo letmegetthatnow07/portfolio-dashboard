@@ -63,26 +63,11 @@ const envRate = (() => {
   return r;
 })();
 
+// Every Layer 2 number comes from src/shared/params.json (layer2). Only these two can be overridden by the environment.
 const PARAMS = {
-  HORIZON_YEARS: 5, TERMINAL_GROWTH: 0.06, FADE_YEARS: 10, MAX_G0: 0.40, MAX_RERATE: 1.25,
+  ...SHARED.layer2,
   EXIT_TAX: envRate,
-  TARGET_CAGR: 0.22, MULTIBAGGER_MULT: 3.0, MIN_FWD_GROWTH: 0.10,
-  SCORE_MULTIBAGGER: 70, SCORE_COMPOUNDER: 55,
-  // hysteresis: an actual holding with a confirmed PASS only fails below these
-  EXIT_SCORE: 45, EXIT_CAGR: 0.17, EXIT_MIN_GROWTH: 0.08,
-  CONFIRM_RUNS: 2, CONFIRM_DAYS: 5, HISTORY_LEN: 12,
-  REFRESH_DAYS: Number(process.env.MB_REFRESH_DAYS) > 0 ? Number(process.env.MB_REFRESH_DAYS) : 15,   // portfolio thesis re-check cadence (default every 15 days)
-  STALE_MAX_DAYS: 30,                    // a stale confirmed state is kept this long, then it becomes NO_DATA
-  IMPLIED_CAP_LIMIT_M: 5_000_000, CYCLICAL_HAIRCUT: 0.6, CACHE_DAYS: 7,
-  // top line: EPS growth must be backed by revenue growth
-  REV_FLOOR: 0.08, REV_FLOOR_MB: 0.10, MARGIN_ALLOWANCE: 0.08, MARGIN_ALLOWANCE_LOW_BASE: 0.15,
-  NORMALIZE_PE_RATIO: 1.5,
-  // bear case
-  BEAR_GROWTH_MULT: 0.7, BEAR_EXIT_MULT: 0.75, BEAR_MIN_CAGR: 0,
-  // layer-1 (old quality engine) gate
-  QUALITY_ENTRY: 6.0, QUALITY_HOLD: 5.0,
-  // sector price leg needs 12 months of aligned sessions
-  MIN_SECTOR_BARS: 253,
+  REFRESH_DAYS: Number(process.env.MB_REFRESH_DAYS) > 0 ? Number(process.env.MB_REFRESH_DAYS) : SHARED.layer2.REFRESH_DAYS,
 };
 const ec = require('./earnings-context');   // revenue/EPS surprise vs estimates (shared with the daily update)
 const industry = require('./industry');   // Layer B/C: industry classification, per-industry ranges, peer groups
@@ -309,8 +294,9 @@ function makeProjector(route, base, matureMargin) {
 function requiredG0(project) {
   const ok = g => cagr(afterTaxMult(project(g).mult)) >= PARAMS.TARGET_CAGR;
   if (ok(0)) return 0;
-  if (!ok(0.8)) return null;
-  let lo = 0, hi = 0.8;
+  const max = PARAMS.REQUIRED_GROWTH_SOLVER_MAX;
+  if (!ok(max)) return null;
+  let lo = 0, hi = max;
   for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; if (ok(mid)) hi = mid; else lo = mid; }
   return hi;
 }
@@ -675,7 +661,7 @@ function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null
   const cyclical = (industry.isCyclicalKey(etf, CYCLICAL_ETFS) || ind.cyclical) && (!!stock?.cyclical_peak_flag || spike);
   if (cyclical) { g0 *= PARAMS.CYCLICAL_HAIRCUT; flag('CYCLICAL_PEAK', 'amber', 'Margins look peak-cycle in a cyclical group; growth haircut 40% because it should not be extrapolated.'); }
   if (ind.commodity && !cyclical) g0 *= PARAMS.CYCLICAL_HAIRCUT;   // revenue growth here mostly follows commodity prices (flag added below)
-  g0 = clamp(g0, -0.1, PARAMS.MAX_G0);
+  g0 = clamp(g0, -0.1, PARAMS.MAX_FORECAST_GROWTH);
 
   // Earnings context: how the last reports compared with analyst estimates. Revenue first, EPS second (reported numbers only).
   const ctx = ec.assessEarningsContext({ surprises, event: earnings, highExpectations: ec.isHighExpectation({ forwardPE: fwdPE, hypergrowth: stock?.hypergrowth_mode, g0 }) });
@@ -688,7 +674,7 @@ function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null
   const pricedInRatio = reqG0 != null && g0 > 0 ? reqG0 / g0 : null;
   const impliedCapM = marketCapM != null ? marketCapM * mult5y : null;
   const runway = marketCapM == null || (typeof profile.currency === 'string' && profile.currency && profile.currency.toUpperCase() !== 'USD') ? 'UNVERIFIED' : impliedCapM > PARAMS.IMPLIED_CAP_LIMIT_M ? 'FAIL' : 'PASS';
-  const bearMult = project(clamp(g0 * PARAMS.BEAR_GROWTH_MULT, -0.1, PARAMS.MAX_G0), PARAMS.BEAR_EXIT_MULT).mult;
+  const bearMult = project(clamp(g0 * PARAMS.BEAR_GROWTH_MULT, -0.1, PARAMS.MAX_FORECAST_GROWTH), PARAMS.BEAR_EXIT_MULT).mult;
   const bearCagr = cagr(afterTaxMult(bearMult));
 
   // S-curve stage (forward consensus preferred)
@@ -780,7 +766,7 @@ function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null
   if (stage === 'LATE' && g0 >= T_G) flag('DECELERATING', 'amber', 'Growth is maturing or slowing versus its 3-year trend (late S-curve).');
   if (pricedInRatio != null && pricedInRatio > 1) flag('PRICED_IN', 'amber', `Price already needs ~${(reqG0 * 100).toFixed(0)}% growth for a 22% return; we expect ${(g0 * 100).toFixed(0)}%.`);
   else if (pricedInRatio != null && pricedInRatio <= 0.7) flag('NOT_PRICED_IN', 'green', `Price only needs ~${(reqG0 * 100).toFixed(0)}% growth; we expect ${(g0 * 100).toFixed(0)}% (margin of safety).`);
-  if (reqG0 == null) flag('PRICE_UNREACHABLE', 'amber', 'Even 80% growth could not justify a 22% return at this price.');
+  if (reqG0 == null) flag('PRICE_UNREACHABLE', 'amber', `Even ${(PARAMS.REQUIRED_GROWTH_SOLVER_MAX * 100).toFixed(0)}% growth could not justify a ${(PARAMS.TARGET_CAGR * 100).toFixed(0)}% return at this price.`);
   if (bearCagr < PARAMS.BEAR_MIN_CAGR) flag('BEAR_CASE_LOSS', 'amber', `Bear case (growth x${PARAMS.BEAR_GROWTH_MULT}, exit multiple x${PARAMS.BEAR_EXIT_MULT}) loses money after tax (${(bearCagr * 100).toFixed(0)}%/yr).`);
   if (runway === 'FAIL') flag('RUNWAY_LIMITED', 'red', `A ${mult5y.toFixed(1)}x would imply a ~$${(impliedCapM / 1e6).toFixed(1)}T company.`);
   else if (runway === 'UNVERIFIED') flag('RUNWAY_UNVERIFIED', 'amber', 'Market capitalisation is unavailable, so the $5T runway test could not run. Blocks MULTIBAGGER.');
@@ -899,7 +885,7 @@ function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null
     ctx.blockAdds ? `New buying is paused for about ${ctx.blockDays} more days: ${ctx.blockReason}. This is a pause, not a sell signal.` : null,
     forwardSource === 'CONSENSUS' ? `Analyst consensus expects ${isRevRoute ? 'revenue' : 'EPS'} ${(fwdPrimary * 100).toFixed(0)}% annual growth over ${estYears} year${estYears === 1 ? '' : 's'}; blended revenue growth ${revG != null ? (revG * 100).toFixed(0) + '%' : 'n/a'}.` : null,
     `Expected growth ${(g0 * 100).toFixed(0)}%/yr, fading toward ${(PARAMS.TERMINAL_GROWTH * 100).toFixed(0)}% over 10 years (stage: ${stage}).`,
-    `${unproven ? 'Illustrative: ' : ''}projected 5-year price multiple ${mult5y.toFixed(1)}x; after ~${(PARAMS.EXIT_TAX * 100).toFixed(0)}% exit tax ${atMult.toFixed(1)}x (${(atCagr * 100).toFixed(0)}%/yr) vs 22% target. Bear case ${(bearCagr * 100).toFixed(0)}%/yr.`,
+    `${unproven ? 'Illustrative: ' : ''}projected 5-year price multiple ${mult5y.toFixed(1)}x; after ~${(PARAMS.EXIT_TAX * 100).toFixed(0)}% exit tax ${atMult.toFixed(1)}x (${(atCagr * 100).toFixed(0)}%/yr) vs ${(PARAMS.TARGET_CAGR * 100).toFixed(0)}% target. Bear case ${(bearCagr * 100).toFixed(0)}%/yr.`,
     reqG0 != null ? `Current price requires ~${(reqG0 * 100).toFixed(0)}% growth to earn 22% after tax.` : 'Current price cannot reach 22% after tax on any realistic growth.',
     `Quality engine: ${gate.reason}`,
     unproven ? 'Profitability is not yet proven, so no definitive verdict is given. Re-checked weekly.' : null,

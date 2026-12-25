@@ -55,23 +55,8 @@ let saveFailures = 0;   // Redis saves that failed: the run must NOT look succes
 // ─── SCORING PARAMETERS ──────────────────────────────────────────────────────
 // E6: All scoring thresholds in one place — tune here without hunting through calculateScore.
 // Each value is documented with its calibration rationale.
-const SCORING_PARAMS = {
-  ROIC_FLOOR:              0.08,
-  ROIC_RANGE:              0.22,
-  FCF_MARGIN_DIVISOR:      0.15,
-  CAPEX_FCF_BONUS:         2.5,
-  HYPERGROWTH_CAGR_MIN:    0.20,
-  HYPERGROWTH_GM_MIN:      0.60,
-  CYCLICAL_PEAK_MULTIPLE:  1.50,
-  CYCLICAL_PEAK_SCORE_CAP: 6.5,
-  SBC_HEAVY_THRESHOLD:     0.25,
-  SBC_WATCH_THRESHOLD:     0.10,
-  REV_GROWTH_NEUTRAL_SCORE: 4,
-  REV_GROWTH_DIVISOR:      0.042,
-  EVENT_8K_LOOKBACK_DAYS:  60,
-  EVENT_8K_MIN_DECAY:      0.15,
-  INSIDER_MIN_BUY_USD:     50_000,
-};
+// Layer 1 numbers live in src/shared/params.json (layer1), so the engine, the checks and the dashboard read the same values.
+const SCORING_PARAMS = PARAMS.layer1;
 
 const VALID_SIGNALS = [
   'STRONG_BUY', 'BUY', 'HOLD', 'WATCH',
@@ -1828,7 +1813,7 @@ async function updateMarketData() {
 
           if (springSignal) {
             springDays = prevSpringDays + 1;
-            action     = springDays >= 3 ? 'SPRING_CONFIRMED' : 'SPRING_CANDIDATE';
+            action     = springDays >= PARAMS.spring.days ? 'SPRING_CONFIRMED' : 'SPRING_CANDIDATE';
           } else {
             springDays = 0;
             action     = regimeStatus;

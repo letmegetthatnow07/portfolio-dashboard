@@ -446,7 +446,7 @@ async function runCorrelationEngine() {
   const MIN_DATA_ROWS  = 21;    // days of Supabase history required (G2)
   const insights = [];
 
-  const BLOCKED_ACTIONS = new Set(['SELL', 'TRIM_25', 'IDIOSYNCRATIC_DECAY']);
+  const BLOCKED_ACTIONS = new Set(['SELL', 'TRIM_25', 'REDUCE', 'IDIOSYNCRATIC_DECAY']);   // never suggest rotating INTO these
   const BLOCKED_REGIMES = new Set(['IDIOSYNCRATIC_DECAY']);
   const BLOCKED_CASCADE = new Set(['DECAYING', 'CRITICAL']);
 

@@ -32,7 +32,7 @@ const SIGNAL_CFG = {
   SPRING_CANDIDATE: {
     color: '#10b981', label: 'Spring ~', tier: 'bull',
     action: 'Watch for spring confirmation — early recovery underway.',
-    why: 'Stock dipped below its trend on a quality name and is beginning to recover. Wait for Day 3 before adding.',
+    why: 'Stock dipped below its trend on a quality name and is beginning to recover. Wait for Day ${PARAMS.spring.days} before adding.',
   },
   HOLD: {
     color: '#6b7280', label: 'Hold', tier: 'flat',
@@ -67,12 +67,12 @@ const SIGNAL_CFG = {
   REDUCE: {
     color: '#dc2626', label: 'Reduce', tier: 'bear',
     action: 'Meaningfully reduce position size.',
-    why: 'Score < 4.5 with confirmed structural decline (W3+). Business quality has deteriorated beyond a temporary blip.',
+    why: `Score < ${PARAMS.scoreBands.hold} with confirmed structural decline (W3+). Business quality has deteriorated beyond a temporary blip.`,
   },
   SELL: {
     color: '#b91c1c', label: 'Sell', tier: 'bear',
     action: 'Exit the position.',
-    why: 'Score < 3.5 with W4 structural decay or critical event. The cost of inaction exceeds the CGT cost of exiting.',
+    why: `Score < ${PARAMS.scoreBands.reduce} with W4 structural decay or critical event. The cost of inaction exceeds the CGT cost of exiting.`,
   },
   IDIOSYNCRATIC_DECAY: {
     color: '#7f1d1d', label: 'Decay', tier: 'bear',
@@ -126,9 +126,10 @@ const fmtPct = (n, dp = 2) => {
 
 const scoreCol = (s) => {
   if (s == null) return '#9ca3af';
-  if (s >= 8) return '#059669';
-  if (s >= 6.5) return '#2563eb';
-  if (s >= 5) return '#d97706';
+  const b = PARAMS.scoreBands;                 // colours change at the same scores as the verdict bands
+  if (s >= b.strongBuy.default) return '#059669';
+  if (s >= b.buy.default) return '#2563eb';
+  if (s >= b.hold) return '#d97706';
   return '#dc2626';
 };
 
@@ -449,17 +450,17 @@ const CascadePips = ({ w1: _w1, w2, w3, w4 }) => {
 
 const SpringBar = ({ days }) => {
   if (!days || days <= 0) return null;
-  const col = days >= 3 ? '#047857' : '#10b981';
+  const col = days >= PARAMS.spring.days ? '#047857' : '#10b981';
   const tip = days >= 3
     ? 'Spring CONFIRMED: Quality stock recovered 3+ days from a dip.'
-    : `Spring forming — Day ${days}/3. Wait for Day 3 before adding.`;
+    : `Spring forming — Day ${days}/${PARAMS.spring.days}. Wait for Day ${PARAMS.spring.days} before adding.`;
   return (
     <div className="spring-bar" title={tip}>
       <div className="spring-track">
-        <div className="spring-fill" style={{ width: `${(Math.min(days, 3) / 3) * 100}%`, background: col }} />
+        <div className="spring-fill" style={{ width: `${(Math.min(days, PARAMS.spring.days) / PARAMS.spring.days) * 100}%`, background: col }} />
       </div>
       <span className="spring-label" style={{ color: col }}>
-        {days >= 3 ? '🌱 Spring Confirmed — entry window' : `🌱 Spring Day ${days}/3 — watch`}
+        {days >= PARAMS.spring.days ? '🌱 Spring Confirmed — entry window' : `🌱 Spring Day ${days}/${PARAMS.spring.days} — watch`}
       </span>
     </div>
   );
@@ -576,7 +577,7 @@ const DetailPanel = ({ stock }) => {
                   positive={stock.revenue_growth_3y != null ? stock.revenue_growth_3y > 10 : undefined} />
                 {stock.hypergrowth_mode && (
                   <FundRow label="Scoring Mode" value="⚡ Hypergrowth"
-                    hint="FCF weight reduced to 15%, revenue growth raised to 55%. Applied when CAGR >20% + GM >60%."
+                    hint={`FCF weight reduced to 15%, revenue growth raised to 55%. Applied when CAGR >${Math.round(PARAMS.layer1.HYPERGROWTH_CAGR_MIN * 100)}% + GM >${Math.round(PARAMS.layer1.HYPERGROWTH_GM_MIN * 100)}%.`}
                     positive={true} />
                 )}
                 {stock.capex_exception && (
@@ -890,9 +891,9 @@ const DetailPanel = ({ stock }) => {
                   )}
                   {stock.spring_days > 0 && (
                     <FundRow label="Spring Signal"
-                      value={`Day ${stock.spring_days} of 3${stock.spring_days >= 3 ? ' ✓ CONFIRMED' : ' (forming)'}`}
+                      value={`Day ${stock.spring_days} of 3${stock.spring_days >= PARAMS.spring.days ? ' ✓ CONFIRMED' : ' (forming)'}`}
                       hint="Wyckoff spring: quality stock bouncing from oversold. Confirmed at day 3+."
-                      positive={stock.spring_days >= 3} />
+                      positive={stock.spring_days >= PARAMS.spring.days} />
                   )}
                 {isETF ? (
                   <>

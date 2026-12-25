@@ -6,7 +6,7 @@
  * Role weights and the 10b5-1 half weight are the same as the live engine's.
  */
 const { secGet, getCik } = require('../shared/sec');
-const DAY = 86400000, MAX_FILINGS = 600, GAP_MS = 500;
+const DAY = 86400000, MAX_FILINGS = 600;
 
 const tag = (xml, name) => { const m = xml.match(new RegExp(`<${name}>\\s*(?:<value>)?\\s*([^<]*?)\\s*<`)); return m ? m[1] : null; };
 const titleWeight = t => /CEO|CHIEF EXEC|CFO|CHIEF FIN/i.test(t || '') ? 3 : /COO|PRESIDENT|CHIEF OPE/i.test(t || '') ? 2 : 1;
@@ -61,7 +61,6 @@ async function loadForm4(cik, since, { get = secGet, maxFilings = MAX_FILINGS } 
   if (list.length > maxFilings) throw new Error(`${list.length} filings: over the safety limit`);
   const filings = [];
   for (const f of list) {
-    await new Promise(r => setTimeout(r, GAP_MS));
     const url = `https://www.sec.gov/Archives/edgar/data/${Number(cik)}/${f.acc.replace(/-/g, '')}/${f.doc.replace(/^xsl[^/]*\//, '')}`;
     filings.push({ form: f.form, filed: f.filed, rows: parseForm4((await get(url, { timeout: 20000, responseType: 'text' })).data) });
   }

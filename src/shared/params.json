@@ -101,14 +101,6 @@
       "STRESSED": 18
     }
   },
-  "instrument": {
-    "fundLikeTypes": [
-      "ETF",
-      "REIT",
-      "FUND_OTHER"
-    ],
-    "note": "Securities scored on the fund path (trend + news [+ ratings]). Legacy instrument_type stays 'ETF' for all of them so older readers keep working."
-  },
   "splitGuard": {
     "minAbsMove": 0.4,
     "tolerance": 0.03,
@@ -127,15 +119,10 @@
     ],
     "note": "A one-day move is dropped from correlation only if it is >= minAbsMove AND the price ratio matches a common split ratio (or its inverse) within tolerance. Genuine crashes are kept."
   },
-  "dataQuality": {
-    "minCoverageToWrite": 0.0,
-    "note": "Rows built on a failed technicals or price fetch are never written to history (see daily-update)."
-  },
   "layer2": {
     "HORIZON_YEARS": 5,
     "TERMINAL_GROWTH": 0.06,
     "FADE_YEARS": 10,
-    "MAX_G0": 0.4,
     "MAX_FORECAST_GROWTH": 0.4,
     "REQUIRED_GROWTH_SOLVER_MAX": 0.8,
     "MAX_RERATE": 1.25,
@@ -241,5 +228,22 @@
       "windowSeconds": 1,
       "minGapMs": 1000
     }
+  },
+  "layer1": {
+    "ROIC_FLOOR": 0.08,
+    "ROIC_RANGE": 0.22,
+    "FCF_MARGIN_DIVISOR": 0.15,
+    "CAPEX_FCF_BONUS": 2.5,
+    "HYPERGROWTH_CAGR_MIN": 0.2,
+    "HYPERGROWTH_GM_MIN": 0.6,
+    "CYCLICAL_PEAK_MULTIPLE": 1.5,
+    "CYCLICAL_PEAK_SCORE_CAP": 6.5,
+    "SBC_HEAVY_THRESHOLD": 0.25,
+    "SBC_WATCH_THRESHOLD": 0.1,
+    "REV_GROWTH_NEUTRAL_SCORE": 4,
+    "REV_GROWTH_DIVISOR": 0.042,
+    "EVENT_8K_LOOKBACK_DAYS": 60,
+    "EVENT_8K_MIN_DECAY": 0.15,
+    "INSIDER_MIN_BUY_USD": 50000
   }
 }
