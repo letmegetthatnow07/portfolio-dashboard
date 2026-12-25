@@ -1,0 +1,32 @@
+name: SEC evidence report
+
+# Run by hand. Reads SEC filings and writes a summary. Touches no database, score or signal.
+on:
+  workflow_dispatch:
+    inputs:
+      symbols:
+        description: 'Tickers, comma separated (blank = all holdings; slow)'
+        required: false
+        default: 'LLY,GOOG'
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install
+        working-directory: backend
+        run: npm ci
+      - name: Build report
+        working-directory: backend
+        env:
+          SEC_CONTACT_EMAIL: ${{ secrets.SEC_CONTACT_EMAIL }}
+          SYMBOLS: ${{ github.event.inputs.symbols }}
+        run: node scripts/evidence-report.js
