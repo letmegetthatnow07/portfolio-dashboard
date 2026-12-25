@@ -8,7 +8,7 @@
  *
  * Inputs (all produced by backend/scripts/earnings-event.js):
  *   surprises = Redis earnings_surprise_{SYM}: { quarters: [{ date, quarter, year, revenueActual, revenueEstimate, epsActual, epsEstimate }] }
- *   event     = Redis earnings_event_{SYM}:    Gemini read of the latest release (only guidance_direction and the old booleans are used)
+ *   event     = Redis earnings_event_{SYM}:    an AI reading of the release. NEVER read: no AI output may move a score, block or flag
  *
  * One function, two consumers:
  *   daily-update.js   -> compositePoints (adjusts the daily composite) + blockAdds (suppresses ADD / SPRING signals)
@@ -27,7 +27,6 @@ const P = {
   // priced-for-perfection names: meeting the number is a mild negative, a small beat is only neutral-to-slight positive
   HIGH_EXPECT_PTS: { IN_LINE: -0.4, BEAT: 0.2 },
   EPS_PTS: 0.3, EPS_BAND: 0.02,                       // EPS beat/miss of 2%+ adds/subtracts this (secondary to revenue)
-  GUIDE_PTS: { raised: 0.5, lowered: -0.8 },          // guidance direction (Gemini read: lower confidence, smaller weight)
   RAW_CAP: 2.0,
   COMPOSITE_SCALE: 0.3,                               // raw +/-2.0 -> +/-0.6 on the 0-10 daily composite (news carries about +/-0.14)
   DECAY_DAYS: 60, DECAY_FLOOR: 0.15,                  // the adjustment fades over ~2 months, like the 8-K adjustment
@@ -35,7 +34,6 @@ const P = {
   STREAK_BLOCK_DAYS: 90,
   RECENT_DAYS: 100,                                   // older than this = no longer "the latest cycle"
   MAX_PLAUSIBLE: 0.5,                                 // a |surprise| above 50% is treated as bad data (currency/unit mismatch), not a result
-  LLM_FALLBACK_WEIGHT: 0.5,                           // only the Gemini beat/miss boolean available: half weight, never blocks alone
 };
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -66,7 +64,8 @@ function isHighExpectation({ forwardPE, hypergrowth, g0 } = {}) {
 
 const pct = (s, dp = 1) => `${s >= 0 ? '+' : ''}${(s * 100).toFixed(dp)}%`;
 
-function assessEarningsContext({ surprises = null, event = null, highExpectations = false, now = Date.now() } = {}) {
+// `event` (an AI reading of the release) is accepted for compatibility and deliberately never read.
+function assessEarningsContext({ surprises = null, highExpectations = false, now = Date.now() } = {}) {
   const empty = { source: 'NONE', latest: null, daysSince: null, grade: null, rawPoints: 0, compositePoints: 0, blockAdds: false, blockReason: null, blockDays: 0, missStreak: 0, beatStreak: 0, executionScore: null, quarters: [], flags: [] };
 
   // reported quarters, oldest -> newest, with computed surprises
@@ -75,28 +74,16 @@ function assessEarningsContext({ surprises = null, event = null, highExpectation
     .filter(q => q.t != null && (q.revSurprise != null || q.epsSurprise != null))
     .sort((a, b) => a.t - b.t)
     .map(q => ({ date: q.date, quarter: q.quarter ?? null, year: q.year ?? null, revSurprise: q.revSurprise, epsSurprise: q.epsSurprise, grade: grade(q.revSurprise), t: q.t }));
-  const guidance = ['raised', 'lowered'].includes(event?.gemini?.guidance_direction) ? event.gemini.guidance_direction : null;
-
   let latest = quarters.length ? quarters[quarters.length - 1] : null;
   let source = latest ? 'NUMBERS' : 'NONE';
 
-  // Fallback: no numbers yet, only Gemini's beat/miss read of the latest release
-  let llmOnly = false;
-  if (!latest && event?.gemini && (typeof event.gemini.revenue_beat === 'boolean' || typeof event.gemini.eps_beat === 'boolean')) {
-    const t = dayMs(event.date) ?? dayMs(event.processedAt);
-    if (t != null) {
-      const rb = event.gemini.revenue_beat;
-      latest = { date: new Date(t).toISOString().slice(0, 10), t, revSurprise: null, epsSurprise: null, grade: rb === true ? 'BEAT' : rb === false ? 'MISS' : null, llm: true, epsBeat: event.gemini.eps_beat };
-      source = 'LLM'; llmOnly = true;
-    }
-  }
-  if (!latest) return { ...empty, flags: guidance === 'lowered' ? [{ code: 'GUIDANCE_CUT', level: 'amber', text: 'Management lowered guidance at the last report.' }] : [] };
+  if (!latest) return { ...empty };
 
   const daysSince = Math.max(0, (now - latest.t) / DAY);
   const recent = daysSince <= P.RECENT_DAYS;
   const flags = [];
 
-  // raw points: revenue grade (+ EPS, + guidance)
+  // raw points: revenue grade (+ EPS)
   let raw = 0;
   if (latest.grade) {
     raw += highExpectations && latest.grade in P.HIGH_EXPECT_PTS ? P.HIGH_EXPECT_PTS[latest.grade] : P.PTS[latest.grade];
@@ -107,8 +94,6 @@ function assessEarningsContext({ surprises = null, event = null, highExpectation
     if (latest.epsSurprise > 0 && (latest.grade === 'MISS' || latest.grade === 'BIG_MISS')) lowQualityBeat = true;
     else raw += Math.sign(latest.epsSurprise) * P.EPS_PTS;
   }
-  if (guidance) raw += P.GUIDE_PTS[guidance];
-  if (llmOnly) raw *= P.LLM_FALLBACK_WEIGHT;
   raw = clamp(raw, -P.RAW_CAP, P.RAW_CAP);
   const decay = Math.max(P.DECAY_FLOOR, 1 - daysSince / P.DECAY_DAYS);
   const compositePoints = recent ? +(raw * P.COMPOSITE_SCALE * decay).toFixed(3) : 0;
@@ -119,20 +104,18 @@ function assessEarningsContext({ surprises = null, event = null, highExpectation
   for (let i = rev.length - 1; i >= 0 && rev[i].revSurprise <= P.MISS; i--) missStreak++;
   for (let i = rev.length - 1; i >= 0 && rev[i].revSurprise >= P.BEAT; i--) beatStreak++;
 
-  // new-buying block: a miss, a "met but expected more" report on a high-expectation name, or lowered guidance
+  // new-buying block: a miss, a "met but expected more" report on a high-expectation name
   let blockAdds = false, blockReason = null, blockDays = 0;
   if (recent) {
     const miss = latest.grade === 'MISS' || latest.grade === 'BIG_MISS';
-    const disappoint = highExpectations && latest.grade === 'IN_LINE' && !llmOnly;
-    const llmBothMiss = llmOnly && latest.grade === 'MISS' && latest.epsBeat === false;
+    const disappoint = highExpectations && latest.grade === 'IN_LINE';
     const days = missStreak >= 2 ? P.STREAK_BLOCK_DAYS : P.BLOCK_ADD_DAYS;
-    if ((miss && !llmOnly) || llmBothMiss || disappoint || guidance === 'lowered') {
+    if (miss || disappoint) {
       if (daysSince <= days) {
         blockAdds = true; blockDays = Math.ceil(days - daysSince);
         blockReason = missStreak >= 2 ? `revenue missed estimates ${missStreak} quarters in a row`
-          : miss || llmBothMiss ? `revenue missed estimates${latest.revSurprise != null ? ` (${pct(latest.revSurprise)})` : ''}`
-          : disappoint ? `revenue only met estimates (${pct(latest.revSurprise)}) on a stock priced for more`
-          : 'management lowered guidance';
+          : miss ? `revenue missed estimates${latest.revSurprise != null ? ` (${pct(latest.revSurprise)})` : ''}`
+          : `revenue only met estimates (${pct(latest.revSurprise)}) on a stock priced for more`;
       }
     }
   }
@@ -154,19 +137,15 @@ function assessEarningsContext({ surprises = null, event = null, highExpectation
     if (q.grade === 'STRONG_BEAT' || q.grade === 'BEAT') flags.push({ code: 'REVENUE_BEAT', level: 'green', text: `Last report: revenue ${pct(q.revSurprise)} vs estimate (${d}d ago).` });
     else if (q.grade === 'IN_LINE') flags.push({ code: 'REVENUE_MET', level: highExpectations ? 'amber' : 'green', text: `Last report: revenue ${pct(q.revSurprise)}, in line with estimate (${d}d ago)${highExpectations ? '. For a stock priced for more than "in line" this counts as a mild disappointment.' : '.'}` });
     else flags.push({ code: 'REVENUE_MISS', level: 'amber', text: `Last report: revenue ${pct(q.revSurprise)} vs estimate (${d}d ago). Misses usually pull estimates and guidance down next.` });
-  } else if (llmOnly && recent) {
-    flags.push({ code: q.grade === 'MISS' ? 'REVENUE_MISS' : 'REVENUE_BEAT', level: q.grade === 'MISS' ? 'amber' : 'green', text: `Last report: revenue ${q.grade === 'MISS' ? 'missed' : 'beat'} estimates (AI read of the release; exact numbers not available yet).` });
   }
   if (lowQualityBeat && recent) flags.push({ code: 'LOW_QUALITY_BEAT', level: 'amber', text: `EPS beat estimates (${pct(q.epsSurprise)}) but revenue missed (${pct(q.revSurprise)}). Profit was helped by costs, buybacks or one-offs rather than sales, so it earns no credit.` });
   if (missStreak >= 2) flags.push({ code: 'REVENUE_MISS_STREAK', level: missStreak >= 3 ? 'red' : 'amber', text: `Revenue missed estimates ${missStreak} quarters in a row. Demand is running below what analysts expect.` });
   if (beatStreak >= 3) flags.push({ code: 'REVENUE_BEAT_STREAK', level: 'green', text: `Revenue beat estimates ${beatStreak} quarters in a row.` });
-  if (guidance === 'lowered' && recent) flags.push({ code: 'GUIDANCE_CUT', level: 'amber', text: 'Management lowered guidance at the last report.' });
-  if (guidance === 'raised' && recent) flags.push({ code: 'GUIDANCE_RAISED', level: 'green', text: 'Management raised guidance at the last report.' });
 
   return {
     source, latest: { date: q.date, revSurprise: q.revSurprise, epsSurprise: q.epsSurprise, grade: q.grade }, daysSince: +daysSince.toFixed(1),
     grade: q.grade, rawPoints: +raw.toFixed(3), compositePoints, blockAdds, blockReason, blockDays, missStreak, beatStreak,
-    executionScore: execScore, quarters: quarters.map(({ t, ...r }) => r), flags, guidance, highExpectations: !!highExpectations,
+    executionScore: execScore, quarters: quarters.map(({ t, ...r }) => r), flags, highExpectations: !!highExpectations,
   };
 }
 
