@@ -34,6 +34,16 @@ function ttm(entries) {
   return prior ? { val: annual.val + ytd.val - prior.val, end: ytd.end } : null;
 }
 
+/** Diagnostic only: names and latest dates of related fields, so a mapping gap can be fixed from evidence. Never used for scoring. */
+const LOOKS_LIKE = { ocf: /OperatingActivities/, capex: /^(PaymentsTo(Acquire|Develop)|PaymentsFor(Capital|Construction))|CapitalExpenditure/, revenue: /^Revenue|^SalesRevenue/ };
+function seen(gaap, name) {
+  const rows = Object.entries(gaap).filter(([k]) => LOOKS_LIKE[name].test(k)).map(([k, v]) => {
+    const u = (v.units?.USD || []).filter(e => e.start && e.end);
+    return u.length ? { k, end: u.reduce((a, e) => (e.end > a ? e.end : a), '') } : null;
+  }).filter(Boolean).sort((a, b) => b.end.localeCompare(a.end)).slice(0, 6);
+  return rows.map(r => `${r.k} (to ${r.end})`).join(', ') || 'none';
+}
+
 /** companyfacts JSON -> { state, fcf, revenue, ocf, capex, periodEnd } in USD. */
 function cashFlowTTM(facts, asOf) {
   const gaap = facts?.facts?.['us-gaap'];
@@ -41,7 +51,7 @@ function cashFlowTTM(facts, asOf) {
   const out = {};
   for (const [name, concepts] of Object.entries(CONCEPTS)) {
     const found = concepts.map(c => ttm(gaap[c]?.units?.USD)).filter(Boolean).sort((a, b) => b.end.localeCompare(a.end))[0];
-    if (!found) return { state: 'MISSING', reason: `no ${name} in filings` };
+    if (!found) return { state: 'MISSING', reason: `no usable ${name} in filings; fields seen: ${seen(gaap, name)}` };
     out[name] = found;
   }
   const { ocf, capex, revenue } = out;
