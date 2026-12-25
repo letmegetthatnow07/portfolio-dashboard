@@ -47,7 +47,7 @@ on:
       symbol:
         description: 'Ticker for run_type = diagnose: prints provider data AND why the screen gave that result (NO DATA / pre-revenue / etc.)'
         required: false
-        default: 'LLY'
+        default: ''
         type: string
 
 permissions:

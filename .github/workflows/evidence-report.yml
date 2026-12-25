@@ -7,7 +7,7 @@ on:
       symbols:
         description: 'Tickers, comma separated (blank = all holdings; slow)'
         required: false
-        default: 'LLY,GOOG'
+        default: ''
 
 permissions:
   contents: read
