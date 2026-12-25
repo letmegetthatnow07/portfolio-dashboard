@@ -33,7 +33,7 @@ Fixtures record what the code does today. They catch change; they do not prove a
 | EC-SURPRISE v1 | (actual - estimate) / |estimate| | lib/earnings-context.surprise | unowned | null for missing, zero estimate or over 50% |
 | EC-GRADE v1 | beat or miss label from surprise | lib/earnings-context.grade | unowned | null |
 | EC-EXPECT v1 | forward P/E over 35, hypergrowth or g0 at least 25% | lib/earnings-context.isHighExpectation | unowned | false |
-| EC-ASSESS v1 | points, streaks and add-block from the latest reports | lib/earnings-context.assessEarningsContext | unowned | source NONE |
+| EC-ASSESS v2 | points, streaks and add-block from reported numbers only (no AI input) | lib/earnings-context.assessEarningsContext | unowned | source NONE |
 | L2-EARNSIG v1 | identity of the latest reported quarter | lib/multibagger.earningsSignature | 1 | null |
 | L2-SECETF v1 | sector ETF from industry labels | lib/multibagger.sectorEtfFor | 1 | null |
 | L2-SECKEY v1 | peer group or sector ETF from labels | lib/multibagger.sectorKeyFor | 1 | null |
