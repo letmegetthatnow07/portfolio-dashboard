@@ -32,7 +32,7 @@ const wlMiss = S({ held: false, surprises: SUR(rq(10, -4)) });
 t(['CANDIDATE_WAIT', 'CANDIDATE_PROVISIONAL', 'NOT_QUALIFIED'].includes(wlMiss.action), 'watchlist stock after a miss is never CANDIDATE_READY', wlMiss.action);
 const guide = S({ earnings: undefined, surprises: SUR(rq(10, 3)) });
 const guideCut = mb.screen({ symbol: 'T', metric: require('./helpers').metric(), profile: { name: 'T', finnhubIndustry: 'Software', shareOutstanding: 1000 }, estimates: mb.parseEstimates(fys()), stock: require('./helpers').quality(), sectorHealth: require('./helpers').SEC_OK, held: true, source: 'portfolio', earnings: { date: ago(10), gemini: { guidance_direction: 'lowered' } }, surprises: SUR(rq(10, 3)) });
-t(has(guideCut, 'GUIDANCE_CUT') && guideCut.action === 'HOLD_DONT_ADD', 'lowered guidance pauses buying even after a revenue beat');
+t(!has(guideCut, 'GUIDANCE_CUT') && guideCut.action === guide.action, 'an AI reading of guidance changes nothing, even after a revenue beat');
 const old = S({ surprises: SUR(rq(150, -6)) });
 t(old.action === 'HOLD_AND_ADD' && !has(old, 'REVENUE_MISS'), 'a miss from 150 days ago no longer affects anything');
 
