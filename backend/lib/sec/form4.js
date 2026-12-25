@@ -23,7 +23,7 @@ function parseForm4(xml) {
 /** filings: [{ form, rows }] -> totals. */
 function aggregate(filings, asOf) {
   const now = Date.parse(asOf), since = now - 183 * DAY, amended = new Set(), seen = new Set();
-  let bought = 0, rawBought = 0, sold = 0, buys = 0, sales = 0; const recent = new Set();
+  let bought = 0, rawBought = 0, sold = 0, buys = 0, sales = 0, plannedRows = 0, soldUSD = 0, plannedUSD = 0; const recent = new Set();
   const ordered = [...filings].sort((a, b) => (b.form === '4/A') - (a.form === '4/A'));   // corrections first
   for (const f of ordered) {
     for (const r of f.rows) {
@@ -37,11 +37,11 @@ function aggregate(filings, asOf) {
       if (!(r.shares > 0) || !(r.price > 0)) return { state: 'FAILED', reason: 'a buy or sale has no readable price' };
       const value = r.shares * r.price;
       if (r.code === 'P') { bought += value * titleWeight(r.title); rawBought += value; buys++; if (when >= now - 30 * DAY) recent.add(r.owner); }
-      else { sold += value * (r.plan ? 0.5 : 1); sales++; }
+      else { sold += value * (r.plan ? 0.5 : 1); sales++; soldUSD += value; if (r.plan) { plannedRows++; plannedUSD += value; } }
     }
     if (f.form === '4/A') for (const r of f.rows) amended.add(`${r.owner}|${r.date}|${r.code}`);
   }
-  return { state: 'OK', bought, rawBought, sold, cluster30d: recent.size, buys, sales, _source: 'sec-form4' };
+  return { state: 'OK', bought, rawBought, sold, cluster30d: recent.size, buys, sales, plannedRows, soldUSD, plannedUSD, _source: 'sec-form4' };
 }
 
 async function fetchInsiderForm4(symbol, asOf, { get = secGet } = {}) {
