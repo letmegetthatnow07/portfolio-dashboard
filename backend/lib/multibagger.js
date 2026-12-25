@@ -558,7 +558,7 @@ function qualityGate(stock, exitMode) {
 
 // ── The screen ───────────────────────────────────────────────────────────────
 /** held: caller states whether the position is actually owned. Ownership is never inferred from prev.status. */
-function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null, earnings = null, surprises = null, sectorHealth = null, estimates = null, prev = null, isETF = false, source = 'watchlist', held = false }) {
+function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null, earnings = null, surprises = null, sectorHealth = null, estimates = null, prev = null, isETF = false, source = 'watchlist', held = false, priceBars = null }) {
   const now = new Date().toISOString();
   // The quality engine only scores PORTFOLIO stocks. A watchlist result must stay UNVERIFIED even if a record is passed in by mistake.
   if (source === 'watchlist') stock = null;
@@ -677,7 +677,7 @@ function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null
   if (ind.commodity && !cyclical) g0 *= PARAMS.CYCLICAL_HAIRCUT;   // revenue growth here mostly follows commodity prices (flag added below)
   g0 = clamp(g0, -0.1, PARAMS.MAX_G0);
 
-  // Earnings context: how the last reports compared with analyst estimates. Revenue first, EPS and guidance second.
+  // Earnings context: how the last reports compared with analyst estimates. Revenue first, EPS second (reported numbers only).
   const ctx = ec.assessEarningsContext({ surprises, event: earnings, highExpectations: ec.isHighExpectation({ forwardPE: fwdPE, hypergrowth: stock?.hypergrowth_mode, g0 }) });
 
   // 2-6. Valuation. A mature margin is only ever assumed for the ILLUSTRATIVE loss-maker scenario, which cannot pass.
@@ -687,7 +687,7 @@ function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null
   const reqG0 = requiredG0(project);
   const pricedInRatio = reqG0 != null && g0 > 0 ? reqG0 / g0 : null;
   const impliedCapM = marketCapM != null ? marketCapM * mult5y : null;
-  const runway = marketCapM == null ? 'UNVERIFIED' : impliedCapM > PARAMS.IMPLIED_CAP_LIMIT_M ? 'FAIL' : 'PASS';
+  const runway = marketCapM == null || (typeof profile.currency === 'string' && profile.currency && profile.currency.toUpperCase() !== 'USD') ? 'UNVERIFIED' : impliedCapM > PARAMS.IMPLIED_CAP_LIMIT_M ? 'FAIL' : 'PASS';
   const bearMult = project(clamp(g0 * PARAMS.BEAR_GROWTH_MULT, -0.1, PARAMS.MAX_G0), PARAMS.BEAR_EXIT_MULT).mult;
   const bearCagr = cagr(afterTaxMult(bearMult));
 
@@ -698,9 +698,16 @@ function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null
   if (g0 < 0.05) stage = 'DECLINING'; else if (g0 < 0.15 || (accel != null && accel < 0.7)) stage = 'LATE';
   else if (g0 >= 0.25 && (accel == null || accel >= 1)) stage = 'EARLY'; else stage = 'MID';
 
+  // "Not stretched" must be shown by data: a missing price, 200-day average or 52-week return is never a pass.
+  // A name without stored prices gets them from daily bars, and only from a full 200 sessions.
+  const closes = (priceBars || []).map(b => b?.c).filter(c => typeof c === 'number' && c > 0);
+  const fromBars = closes.length >= 200 ? { px: closes[closes.length - 1], sma200: closes.slice(-200).reduce((a, c) => a + c, 0) / 200 } : null;
+  const px = stock?.current_price || fromBars?.px, sma200 = stock?.sma200 || fromBars?.sma200;
   let timing = 'OK';
-  const px = stock?.current_price, sma200 = stock?.sma200;
-  if (px && sma200 && px / sma200 - 1 > 0.35) timing = 'EXTENDED'; else if (ret52 != null && ret52 > 100) timing = 'EXTENDED';
+  if ((px && sma200 && px / sma200 - 1 > 0.35) || (ret52 != null && ret52 > 100)) timing = 'EXTENDED';
+  else if (!(px > 0 && sma200 > 0 && ret52 != null)) timing = 'UNVERIFIED';
+  // Price and earnings estimates must be in the same currency before a valuation can lead to buying.
+  const foreignCurrency = typeof profile.currency === 'string' && profile.currency && profile.currency.toUpperCase() !== 'USD' ? profile.currency.toUpperCase() : null;
 
   // Business-dying test
   const shrinking = (rev3 != null && rev3 < 0) || (revYoY != null && revYoY < -0.02) ||
@@ -760,7 +767,6 @@ function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null
   else flag('SECTOR_UNVERIFIED', 'amber', etf ? `Sector (${etf}) health is not available yet: a new PASS waits for the nightly sector refresh.` : 'Sector could not be mapped to a sector ETF: a new PASS cannot be confirmed.');
   if (sectorOverride) flag('SECTOR_OVERRIDDEN', 'amber', `Sector (${etf}) is not confirmed, but this company's own quality, returns and growth are exceptional, so it can qualify. Buying still waits for the sector to confirm.`);
   if (m._valuationSource) flag('VALUATION_FALLBACK', 'amber', `P/E or P/S came from ${m._valuationSource} because the primary provider had none. Cross-check it.`);
-  if (filing?.gemini?.thesis_status === 'weakening') broken('THESIS_WEAKENING', 'Latest 10-K/10-Q analysis says the thesis is weakening.');
   if (stock?.dilution_flag === 'heavy' || (stock?.sbc_to_market_cap != null && stock.sbc_to_market_cap > 3)) broken('DILUTION', 'Heavy share dilution / stock-based compensation eats owner returns.');
   if (stock?.earnings_quality_flag === 'risk') broken('EARNINGS_QUALITY', 'Reported profit is not backed by operating cash flow.');
   const eqNote = negEquity ? 'negative book equity' : bookHigh ? `book debt/equity ${de.toFixed(1)}` : null;
@@ -782,14 +788,11 @@ function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null
   if (roic != null && roic < ind.roicFloor) flag('WEAK_RETURNS', 'amber', `ROIC ${(roic * 100).toFixed(0)}% is near or below cost of capital.`);
   if (stock?.debt_maturity_flag === 'wall' && leverage !== 'BROKEN') flag('DEBT_WALL', 'amber', 'Large share of debt matures within 12 months.');
   // thesis tracking from information already gathered (filing + earnings analysis, estimates, quality engine)
-  if (filing?.gemini?.thesis_status === 'strengthening') flag('THESIS_STRENGTHENING', 'green', 'Latest filing analysis says the thesis is strengthening.');
   // Three revenue misses in a row is a real deterioration (demand below what analysts model); one or two only pause new buying.
   for (const f of ctx.flags) {
     if (f.code === 'REVENUE_MISS_STREAK' && f.level === 'red') broken('REVENUE_MISS_STREAK', f.text);
     else flag(f.code, f.level, f.text);
   }
-  const mgmtConf = [earnings?.gemini?.management_confidence, filing?.gemini?.management_confidence].filter(v => typeof v === 'number');
-  if (mgmtConf.length && Math.min(...mgmtConf) <= 2) flag('MGMT_HEDGING', 'amber', 'Management language in the latest filing/earnings analysis is heavily hedged.');
   // consensus cut vs the best reading of the last 4 checks (stays visible for about a month, not just one run)
   const priorFwd = (prev?.history || []).slice(-4).map(h => h.fwd).filter(v => typeof v === 'number');
   if (fwdPrimary != null && priorFwd.length) {
@@ -799,6 +802,8 @@ function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null
   if (forwardSource === 'IMPLIED_1Y' || forwardSource === 'HISTORY_ONLY') flag('BACKWARD_LOOKING', 'amber', forwardSource === 'IMPLIED_1Y' ? 'No analyst multi-year estimates: using 1-year implied growth plus history (less forward-looking).' : 'No analyst estimates available: screen relies on history only.');
   else if (forwardSource === 'CONSENSUS' && !consensusDepthOk) flag('THIN_CONSENSUS', 'amber', 'Only one year of analyst growth is available: enough for ALPHA_COMPOUNDER, not for MULTIBAGGER (needs 2+ years).');
   else if (forwardSource === 'CONSENSUS' && !breadthConfirmed) flag('UNKNOWN_BREADTH', 'amber', 'The number of analysts behind the estimates is not confirmed: enough for ALPHA_COMPOUNDER, not for MULTIBAGGER.');
+  if (timing === 'UNVERIFIED') flag('PRICE_UNVERIFIED', 'amber', 'Price trend data is incomplete, so it cannot be confirmed that the price is not stretched. No new buying until it can.');
+  if (foreignCurrency) flag('CURRENCY_UNVERIFIED', 'amber', `This company is reported in ${foreignCurrency}. Price and estimates are not yet converted to one currency, so no new buying.`);
   if (timing === 'EXTENDED') flag('EXTENDED', 'amber', 'Price is stretched above its trend; wait for a pullback rather than chase.');
   if (isRevRoute) flag('LOSS_MAKING', 'amber', 'No earnings yet: the projection below is an ILLUSTRATIVE scenario with an assumed mature margin. Profitability is unproven, so it cannot pass.');
   if (gate.state === 'FAIL') flag('QUALITY_GATE', gate.structural ? 'red' : 'amber', gate.reason);
@@ -824,7 +829,6 @@ function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null
   for (const [k, [v, w]] of Object.entries(parts)) { scoreParts[k] = v == null ? null : Math.round(v); if (v != null) { wSum += w; sSum += v * w; } }
   let score = wSum ? sSum / wSum : 0;
   if (stock?.earnings_quality_flag === 'risk') score -= 10;
-  if (filing?.gemini?.thesis_status === 'weakening') score -= 15;
   if (stock?.dilution_flag === 'heavy') score -= 8;
   if (marginErosion) score -= 5;
   score = Math.round(clamp(score, 0, 100));
@@ -873,7 +877,7 @@ function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null
   }
   const isCompounder = status === 'PASS';
 
-  const pricing = (pricedInRatio != null && pricedInRatio > 1) || reqG0 == null ? 'PRICED_IN' : timing === 'EXTENDED' ? 'EXTENDED' : 'OK';
+  const pricing = (pricedInRatio != null && pricedInRatio > 1) || reqG0 == null ? 'PRICED_IN' : foreignCurrency ? 'CURRENCY_UNVERIFIED' : timing !== 'OK' ? timing : 'OK';
   const thesisState = thesisBroken ? 'BROKEN' : (rawVerdict === 'NOT_MULTIBAGGER' || unproven ? 'UNPROVEN' : 'INTACT');
 
   // portfolioAction depends on ownership. "Add" needs a passed quality gate AND a fully confirmed sector.
