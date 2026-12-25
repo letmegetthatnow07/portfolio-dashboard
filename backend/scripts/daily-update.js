@@ -1693,9 +1693,15 @@ async function updateMarketData() {
             const form4 = await fetchInsiderForm4(stock.symbol, TODAY);
             const form4Score = form4.state === 'OK'      // scored by the live insider rules, on verified trades
               ? analyzer.calculateScore(priceData, { ...fundamentals }, technicals, ratings, null, form4, capexException).insider : null;
+            const bn = v => `$${(v / 1e9).toFixed(1)}bn`;
+            const cap = fundamentals.marketCapM > 0 ? fundamentals.marketCapM * 1e6 : null;
             const sources = [
-              secCash.state === 'OK' ? `cash: SEC to ${secCash.periodEnd}, margin ${(100 * secCash.fcf / secCash.revenue).toFixed(0)}%` : `cash: ${secCash.reason}`,
-              form4.state === 'OK' ? `insiders: ${form4.buys} buys, ${form4.sales} sales` : `insiders: ${form4.reason}`,
+              secCash.state === 'OK'
+                ? `cash to ${secCash.periodEnd} (12 months): operating ${bn(secCash.ocf)} less capex ${bn(secCash.capex)} on revenue ${bn(secCash.revenue)}, FCF margin ${(100 * secCash.fcf / secCash.revenue).toFixed(1)}%`
+                : `cash: ${secCash.reason}`,
+              form4.state === 'OK'
+                ? `insiders: ${form4.filings} filings, ${form4.buys} buy rows, ${form4.sales} sale rows; sold ${bn(form4.soldUSD)}${cap ? ` (${(100 * form4.soldUSD / cap).toFixed(3)}% of market value)` : ''}, of which marked pre-planned ${bn(form4.plannedUSD)}`
+                : `insiders: ${form4.reason}`,
             ].join('; ');
             rangeResult = rangeCheck({
               secCash, form4, form4Score,
