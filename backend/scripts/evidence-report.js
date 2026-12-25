@@ -42,6 +42,7 @@ async function report(symbol, asOf, { get = secGet, cikOf = getCik } = {}) {
   lines.push(c.state === 'OK'
     ? `- Cash, 12 months to ${c.periodEnd}: operating ${bn(c.ocf)}, capital spending ${bn(c.capex)}, free ${bn(c.fcf)}, revenue ${bn(c.revenue)}`
     : `- Cash flow: ${c.reason}`);
+  if (c.state === 'OK') lines.push(`- Capital spending field: ${c.capexField}${c.capexYtd != null ? `; year to date ${bn(c.capexYtd)}` : ''}${c.capexFallback ? ' (**fallback field: check it against the filing**)' : ''}`);
   if (b.margins) lines.push(`- Operating cash margin ${pct(b.margins.ocf)} (year earlier ${pct(b.marginsYearAgo?.ocf)}); free cash margin ${pct(b.margins.fcf)} (year earlier ${pct(b.marginsYearAgo?.fcf)})`);
   lines.push(`- Gross margin ${pct(b.grossMargin?.value)} (year earlier ${pct(b.grossMarginYearAgo?.value)}). No score: it needs comparable companies first.`);
   lines.push(`- Diluted share count change in a year: ${pct(b.dilution?.change)}`);
@@ -55,8 +56,8 @@ async function report(symbol, asOf, { get = secGet, cikOf = getCik } = {}) {
   lines.push(`- Insiders: ${filings.length} filings in 24 months; ${buys} buy rows in the last 6 months`);
   if (w.state !== 'OK') lines.push(`- Unusual-selling flag: unknown (${w.reason})`);
   else {
-    lines.push('', '| Six months to | Sold, no plan indicated (% of shares) | Sold, pre-planned | Sale rows |', '|---|---|---|---|',
-      ...w.windows.map(x => `| ${x.to} | ${(100 * x.noPlan).toFixed(3)}% | ${(100 * x.planned).toFixed(3)}% | ${x.rows} |`), '',
+    lines.push('', '| Six months to | Officers and directors, no plan indicated (% of shares) | Officers and directors, pre-planned | 10% holders | Sale rows |', '|---|---|---|---|---|',
+      ...w.windows.map(x => `| ${x.to} | ${(100 * x.noPlan).toFixed(3)}% | ${(100 * x.planned).toFixed(3)}% | ${(100 * x.holders).toFixed(3)}% | ${x.rows} |`), '',
       `- Unusual selling: **${w.unusual ? 'YES (a flag to look at, not a score)' : 'no'}**`);
   }
   return lines.join('\n');

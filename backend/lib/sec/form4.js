@@ -14,8 +14,10 @@ const titleWeight = t => /CEO|CHIEF EXEC|CFO|CHIEF FIN/i.test(t || '') ? 3 : /CO
 function parseForm4(xml) {
   if (!/<ownershipDocument/.test(xml)) throw new Error('not an ownership XML document');
   const owner = tag(xml, 'rptOwnerCik'), title = tag(xml, 'officerTitle'), plan = /^(1|true)$/i.test(tag(xml, 'aff10b5One') || '');
+  const is = name => new RegExp(`<${name}>\\s*(1|true)\\s*<`, 'i').test(xml);
+  const holderOnly = is('isTenPercentOwner') && !is('isOfficer') && !is('isDirector');   // a large shareholder, not management
   return (xml.match(/<nonDerivativeTransaction>[\s\S]*?<\/nonDerivativeTransaction>/g) || []).map(t => ({
-    owner, title, plan, code: tag(t, 'transactionCode'), date: tag(t, 'transactionDate'),
+    owner, title, plan, holderOnly, code: tag(t, 'transactionCode'), date: tag(t, 'transactionDate'),
     shares: Number(tag(t, 'transactionShares') || NaN), price: Number(tag(t, 'transactionPricePerShare') || NaN),
   })).filter(r => r.code === 'P' || r.code === 'S');
 }

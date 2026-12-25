@@ -60,6 +60,7 @@ function dilution(gaap) {
 
 /**
  * Sales with no Rule 10b5-1 plan indicated, as a share of the company, in four consecutive six-month windows.
+ * Sales by 10% holders who are not officers or directors are shown apart and do not raise the flag.
  * Flag only: true when the latest window is above all three before it. It never changes a score.
  * filings must cover all four windows; a share split or missing share count makes the answer UNKNOWN.
  */
@@ -72,7 +73,7 @@ function insiderWindows(filings, history, asOf) {
     if (r > 1.5 || r < 1 / 1.5) return { state: 'UNKNOWN', reason: `share count jumps between ${inRange[i - 1].end} and ${inRange[i].end} (split or merger): windows are not comparable` };
   }
   const sharesAt = date => [...history].reverse().find(h => h.end <= date)?.val ?? null;
-  const windows = [0, 1, 2, 3].map(i => ({ to: iso(now - i * HALF), planned: 0, noPlan: 0, rows: 0 }));
+  const windows = [0, 1, 2, 3].map(i => ({ to: iso(now - i * HALF), planned: 0, noPlan: 0, holders: 0, rows: 0 }));
   const seen = new Set();
   for (const f of [...filings].sort((a, b) => (b.form === '4/A') - (a.form === '4/A'))) for (const r of f.rows) {
     if (r.code !== 'S') continue;
@@ -84,7 +85,7 @@ function insiderWindows(filings, history, asOf) {
     const total = sharesAt(r.date);
     if (!(r.shares > 0) || !total) return { state: 'UNKNOWN', reason: 'a sale lacks a share count' };
     const w = windows[Math.floor(age / HALF)];
-    w[r.plan ? 'planned' : 'noPlan'] += r.shares / total; w.rows++;
+    w[r.holderOnly ? 'holders' : r.plan ? 'planned' : 'noPlan'] += r.shares / total; w.rows++;
   }
   const [last, ...prior] = windows;
   return { state: 'OK', windows, unusual: last.noPlan > 0 && prior.every(p => last.noPlan > p.noPlan) };

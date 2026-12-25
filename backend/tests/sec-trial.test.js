@@ -39,5 +39,13 @@ r = cashFlowTTM(facts({ NetCashProvidedByUsedInOperatingActivities: g(164713, 12
 t(r.state === 'OK' && r.ocf === 179551 && r.capex === 159804 && r.fcf === 19747, 'matches Alphabet published trailing figures', r);
 r = aggregate([{ form: '4', rows: parseForm4(doc(tx('S', '2026-11-01', 10, 60), '<aff10b5One>1</aff10b5One>')) }], '2026-12-23');
 t(r.plannedRows === 1 && r.plannedUSD === 600 && r.soldUSD === 600, 'planned sales are reported at full value', r);
+// fallback capital-spending field: any company, only when the usual ones do not cover the period
+r = cashFlowTTM(facts({ ...noCapex, PaymentsToAcquireOtherPropertyPlantAndEquipment: series(100, 120, 70) }), '2026-12-23');
+t(r.state === 'OK' && r.capex === 150 && r.capexFallback === true && r.capexYtd === 120, 'fallback used and declared', r);
+r = cashFlowTTM(facts({ ...good, PaymentsToAcquireOtherPropertyPlantAndEquipment: series(1, 1, 1) }), '2026-12-23');
+t(r.capex === 150 && r.capexFallback === false, 'usual field wins over the fallback', r);
+r = parseForm4(doc(tx('S', '2026-11-01', 10, 60), '<isTenPercentOwner>1</isTenPercentOwner>'));
+t(r[0].holderOnly === true, '10% holder is not management', r);
+t(parseForm4(doc(tx('S', '2026-11-01', 10, 60), '<isTenPercentOwner>1</isTenPercentOwner><isDirector>true</isDirector>'))[0].holderOnly === false, 'a director who owns 10% is management');
 console.log(fail ? `FAILED ${fail}` : `OK: ${pass} sec-trial tests passed`);
 process.exit(fail ? 1 : 0);
