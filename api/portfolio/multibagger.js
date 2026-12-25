@@ -6,6 +6,7 @@
 // the old quality engine's output from it and the result is stored under the portfolio.
 import { createClient } from 'redis';
 import mb from '../../backend/lib/multibagger.js';
+import sec from '../../backend/lib/shared/sec.js';
 import instrument from '../../backend/lib/shared/instrument.js';
 const { isFundLikeRecord } = instrument;
 
@@ -65,7 +66,12 @@ export default async function handler(req, res) {
     const filing = parse(await client.get(`filing_narrative_${symbol}`));
     const earnings = parse(await client.get(`earnings_event_${symbol}`));
     const surprises = parse(await client.get(`earnings_surprise_${symbol}`));
-    const result = mb.screen({ symbol, ...inputs, stock, filing, earnings, surprises, sectorHealth: sectorCache.data, prev: blob.portfolio[symbol] || null, source: 'portfolio', held });
+    const sectorFund = parse(await client.get('sector_fundamentals')) || { data: {} };
+    const sectorHealth = await mb.sectorViewFor({   // never compare a company with itself, also right after it is added
+      data: sectorCache.data, fund: sectorFund, symbol, cikOf: s => sec.getCik(s, { redis: client }),
+      key: mb.sectorKeyFor(stock?.industry, stock?.sector, inputs.profile.finnhubIndustry, inputs.profile.fmpIndustry, inputs.profile.fmpSector),
+    });
+    const result = mb.screen({ symbol, ...inputs, stock, filing, earnings, surprises, sectorHealth, prev: blob.portfolio[symbol] || null, source: 'portfolio', held });
 
     // Advisory entry-timing overlay (PASS names only; a short timeout keeps the request fast; failure is non-fatal)
     try { await mb.attachTiming(result, { polyKey: process.env.POLYGON_API_KEY, fmpKey: process.env.FMP_API_KEY, timeoutMs: 6000 }); } catch (_) { /* optional */ }

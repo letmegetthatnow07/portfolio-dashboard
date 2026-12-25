@@ -20,7 +20,7 @@ function symbolsToCheck(env, csv) {
 }
 
 const pct = v => (v == null ? '-' : `${(100 * v).toFixed(1)}%`);
-const bn = v => `$${(v / 1e9).toFixed(2)}bn`;
+const bn = v => `${v < 0 ? '-' : ''}USD ${(Math.abs(v) / 1e9).toFixed(2)}bn`;
 const why = e => (e.response?.status ? `SEC answered ${e.response.status}` : e.message);
 
 async function report(symbol, asOf, { get = secGet, cikOf = getCik, cache = peerCache, minPeers } = {}) {
@@ -46,7 +46,7 @@ async function report(symbol, asOf, { get = secGet, cikOf = getCik, cache = peer
     : `- Cash flow: ${c.reason}`);
   if (c.state === 'OK') lines.push(`- Capital spending field: ${c.capexField}${c.capexYtd != null ? `; year to date ${bn(c.capexYtd)}` : ''}${c.capexFallback ? ' (**fallback field: check it against the filing**)' : ''}`);
   if (b.margins) lines.push(`- Operating cash margin ${pct(b.margins.ocf)} (year earlier ${pct(b.marginsYearAgo?.ocf)}); free cash margin ${pct(b.margins.fcf)} (year earlier ${pct(b.marginsYearAgo?.fcf)})`);
-  lines.push(`- Gross margin ${pct(b.grossMargin?.value)} (year earlier ${pct(b.grossMarginYearAgo?.value)}). No score: it needs comparable companies first.`);
+  lines.push(`- Gross margin, 12 months ${pct(b.grossMargin?.value)} (year earlier ${pct(b.grossMarginYearAgo?.value)}). No score: it needs comparable companies first.`);
   lines.push(`- Diluted share count change in a year: ${pct(b.dilution?.change)}`);
   try {
     const p = await peerComparison({ cik, sic: submissions.sic, asOf }, { get, cache, ...(minPeers ? { minPeers } : {}) });
@@ -54,13 +54,14 @@ async function report(symbol, asOf, { get = secGet, cikOf = getCik, cache = peer
     if (p.state !== 'OK') lines.push(`- Comparison group (same industry code): ${p.state}, ${p.reason}${p.count != null ? ` (found ${p.count})` : ''}`);
     else lines.push('', `Comparison with other SIC ${submissions.sic} filers, quarter ${p.quarter} (trial: nothing scores it yet)`, '',
       '| Measure | This company | Lower quarter | Middle | Upper quarter | Percentile | Peers |', '|---|---|---|---|---|---|---|',
-      row('Revenue growth on a year earlier', p.growth), ...(p.margin ? [row('Gross margin', p.margin)] : []),
+      row('Revenue growth on a year earlier', p.growth), ...(p.margin ? [row('Gross margin, that quarter', p.margin)] : []),
       ...(p.sameSize ? [row(`Revenue growth, ${p.sameSize.half} half by size`, p.sameSize.growth), ...(p.sameSize.margin ? [row(`Gross margin, ${p.sameSize.half} half by size`, p.sameSize.margin)] : [])] : []), '',
       `- Revenue fields in the group: ${Object.entries(p.fields).map(([k, n]) => `${k} ${n}`).join(', ')}`);
   } catch (e) { lines.push(`- Comparison group: not available (${why(e)})`); }
 
-  const r = b.resilience, money = x => (x ? bn(x.val) : 'not reported'), times = v => (v == null ? '-' : `${v.toFixed(1)}x`);
+  const r = b.resilience, money = x => (x ? bn(x.val) : 'not reported'), times = v => (v == null ? '-' : v < 0 ? 'operating loss' : `${v.toFixed(1)}x`);
   lines.push(`- Balance sheet: cash ${money(r.cash)}, short-term investments ${money(r.shortInvestments)}; debt due within a year ${money(r.debtDueSoon)}, longer-term debt ${money(r.debtLong)}, lease liabilities ${money(r.leases)}`);
+  if (r.seen) lines.push(`- Not found above; related fields this company does file: ${r.seen}`);
   lines.push(`- Current assets to current liabilities ${times(r.currentRatio)}; operating profit to interest cost ${times(r.interestCover)}`);
   lines.push(`- Stock-based pay: ${pct(r.sbcOfRevenue)} of revenue, ${pct(r.sbcOfOcf)} of operating cash`);
   lines.push(`- Change in a year: revenue ${pct(r.revenueChange)}, receivables ${pct(r.receivablesChange)}, inventory ${pct(r.inventoryChange)}`);
@@ -89,7 +90,7 @@ function coverage(done) {
   return ['### Coverage', '', '| | Count | Which |', '|---|---|---|', row('Examined', done.map(d => d[0])),
     row('No SEC company number', where(/No SEC company number/)), row('Operating formulas not applicable or unknown', where(/formulas: \*\*(NOT_APPLICABLE|UNKNOWN)/)),
     row('Cash flow not usable', where(/- Cash flow:|no US-GAAP facts/)), row('No comparison group', where(/Comparison group/)),
-    row('Insider comparison unknown', where(/Insider selling comparison: unknown|Insider filings: not available/)), row('Failed to read', where(/could not be read|- Failed:/))].join('\n');
+    row('Insider comparison unknown', where(/Insider selling comparison: unknown|Insider filings: not available/)), row('Cash or short-term investments not found', where(/(cash|short-term investments) not reported/)), row('Failed to read', where(/could not be read|- Failed:/))].join('\n');
 }
 
 async function main() {

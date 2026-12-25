@@ -923,7 +923,41 @@ const emptyBlob = () => ({ generatedAt: null, portfolio: {}, watchlist: {} });
 const earningsSignature = s => { const q = (s?.quarters || []).slice(-1)[0]; return q ? [q.date, q.revenueActual ?? '', q.epsActual ?? ''].join('|') : null; };
 const sectorKeyFor = (...labels) => industry.groupKey(industry.classifyIndustry(...labels)) || sectorEtfFor(...labels);
 
+/**
+ * A company is never part of its own comparison group. Matched by symbol and by SEC company number, so a second
+ * share class counts too. member = null means it could not be checked.
+ */
+async function peersWithout(key, symbol, cikOf) {
+  const members = industry.constituentsFor(key, SECTOR_CONSTITUENTS);
+  const cik = async s => { try { return await cikOf(s); } catch (_) { return undefined; } };
+  const own = await cik(symbol);
+  let unsure = own === undefined;
+  const others = [];
+  for (const m of members) {
+    if (m === symbol) continue;
+    const theirs = own ? await cik(m) : null;
+    if (theirs === undefined) unsure = true;
+    if (!(own && theirs === own)) others.push(m);
+  }
+  if (others.length < members.length) return { member: true, others };
+  return { member: unsure ? null : false, others };
+}
+
+/**
+ * Sector data for ONE subject company, from stored results only. If it belongs to the group (or that cannot be
+ * checked), only a fresh reading that leaves it out is used; otherwise the fundamentals are unknown, never self-including.
+ */
+async function sectorViewFor({ data, fund, symbol, key, cikOf, maxAgeMs = 8 * 86400000 }) {
+  const used = data?.[key] ? key : industry.priceEtfFor(key);
+  if (!key || !used || !data?.[used]) return data;
+  if ((await peersWithout(used, symbol, cikOf)).member === false) return data;
+  const own = fund?.data?.[`${used}~${symbol}`];
+  const fresh = own && Date.now() - Date.parse(own.asOf) < maxAgeMs;
+  return { ...data, [used]: { ...data[used], fund: fresh ? own.assessment : null } };
+}
+
 module.exports = {
+  peersWithout, sectorViewFor,
   earningsSignature, sectorKeyFor, classifyIndustry: industry.classifyIndustry, INDUSTRY_PROFILES: industry.PROFILES, PEER_GROUPS: industry.PEER_GROUPS,
   constituentsFor: key => industry.constituentsFor(key, SECTOR_CONSTITUENTS), priceEtfFor: industry.priceEtfFor, isCyclicalKey: key => industry.isCyclicalKey(key, CYCLICAL_ETFS),
   PARAMS, KEY, VERDICT_LABEL, SECTOR_ETFS, SECTOR_CONSTITUENTS, SECTOR_RULES, CYCLICAL_ETFS, sectorEtfFor, assessSectorPrice, assessSectorFundamentals, combineSector,

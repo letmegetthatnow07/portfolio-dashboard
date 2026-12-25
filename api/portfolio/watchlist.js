@@ -7,6 +7,7 @@
 // the best a watchlist stock can be is a PROVISIONAL candidate. Quality is confirmed once it is added to the portfolio.
 import { createClient } from 'redis';
 import mb from '../../backend/lib/multibagger.js';
+import sec from '../../backend/lib/shared/sec.js';
 
 // History saving is optional: if the store module or Supabase is unavailable the route must still work.
 async function loadStore() {
@@ -51,7 +52,12 @@ export default async function handler(req, res) {
         const filing = parse(await client.get(`filing_narrative_${symbol}`));
         const earnings = parse(await client.get(`earnings_event_${symbol}`));
         const surprises = parse(await client.get(`earnings_surprise_${symbol}`));
-        const result = mb.screen({ symbol, ...inputs, filing, earnings, surprises, sectorHealth: sectorCache.data, prev: blob.watchlist[symbol] || null, source: 'watchlist', held: false });
+        const sectorFund = parse(await client.get('sector_fundamentals')) || { data: {} };
+        const sectorHealth = await mb.sectorViewFor({   // never compare a company with itself, also right after it is added
+          data: sectorCache.data, fund: sectorFund, symbol, cikOf: s => sec.getCik(s, { redis: client }),
+          key: mb.sectorKeyFor(inputs.profile.finnhubIndustry, inputs.profile.fmpIndustry, inputs.profile.fmpSector),
+        });
+        const result = mb.screen({ symbol, ...inputs, filing, earnings, surprises, sectorHealth, prev: blob.watchlist[symbol] || null, source: 'watchlist', held: false });
         try { await mb.attachTiming(result, { polyKey: process.env.POLYGON_API_KEY, fmpKey: process.env.FMP_API_KEY, timeoutMs: 6000 }); } catch (_) { /* optional */ }
         blob.watchlist[symbol] = result;
         entry.status = mb.statusOf(result);

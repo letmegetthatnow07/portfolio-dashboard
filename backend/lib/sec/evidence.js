@@ -133,7 +133,11 @@ function resilience(gaap, asOf) {
   const interest = flow(['InterestExpense', 'InterestExpenseNonoperating', 'InterestExpenseDebt']);
   const same = (a, b) => a && b && a.end === b.end;
   const current = at(['AssetsCurrent']), owed = at(['LiabilitiesCurrent']);
+  // Diagnostic only, when an item is missing: related fields filed recently, so a mapping gap is fixed from evidence.
+  const missing = !at(['CashAndCashEquivalentsAtCarryingValue']) || !at(['ShortTermInvestments', 'MarketableSecuritiesCurrent', 'AvailableForSaleSecuritiesDebtSecuritiesCurrent']);
+  const seen = missing ? Object.keys(gaap).filter(k => /^Cash|MarketableSecurities|ShortTermInvestments|SecuritiesCurrent|DebtSecurities.*Current/.test(k) && !/Noncurrent|PeriodIncrease|Proceeds|Gain|Loss/.test(k) && latestInstant(gaap, [k], asOf)).slice(0, 8).join(', ') : '';
   return {
+    seen,
     cash: at(['CashAndCashEquivalentsAtCarryingValue']),
     shortInvestments: at(['ShortTermInvestments', 'MarketableSecuritiesCurrent', 'AvailableForSaleSecuritiesDebtSecuritiesCurrent']),
     debtDueSoon: at(['DebtCurrent', 'LongTermDebtCurrent']),

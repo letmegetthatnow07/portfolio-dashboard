@@ -39,7 +39,7 @@ t(symbolsToCheck(' lly, goog ', '').join() === 'LLY,GOOG' && symbolsToCheck('', 
     if (u.includes('companyfacts')) return { data: facts };
     return { data: { sic: '3674', filings: { recent: { form: [], filingDate: [], accessionNumber: [], primaryDocument: [] }, files: [] } } };
   } });
-  t(out.includes('free $0.00bn') && out.includes('Insiders: 0 filings') && out.includes('APPLICABLE'), 'end to end', out);
+  t(out.includes('free USD 0.00bn') && out.includes('Insiders: 0 filings') && out.includes('APPLICABLE'), 'end to end', out);
   const down = await report('X', '2026-12-25', { cikOf: async () => '0000000003', get: async () => { const e = new Error('x'); e.response = { status: 403 }; throw e; } });
   t(down.includes('SEC answered 403'), 'a refusal is reported, not hidden');
     const inst = (end, val) => ({ end, val, filed: end });

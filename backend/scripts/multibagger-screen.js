@@ -136,7 +136,8 @@ async function main() {
   // History gets one entry per refresh (>= 7 days apart by construction) and feeds the repeated-reading rule for BROKEN.
   async function ensureSectorFund(etf, members = mb.constituentsFor(etf), cacheKey = etf) {
     const fc = sectorFund.data[cacheKey];
-    if (fc && Date.now() - new Date(fc.asOf).getTime() < 7 * DAY) return fc.assessment;
+    const group = [...members].sort().join();                  // which companies the reading was built from
+    if (fc && fc.group === group && Date.now() - new Date(fc.asOf).getTime() < 7 * DAY) return fc.assessment;
     const metrics = [];
     for (const sym of members) {
       try { const j = await mb.finnhub('/stock/metric', { symbol: sym, metric: 'all' }, token); if (j?.metric) metrics.push(j.metric); } catch (e) { console.warn(`  sector ${etf}/${sym}: ${e.message}`); }
@@ -147,7 +148,7 @@ async function main() {
     if (assessment && assessment.label !== 'UNKNOWN') {
       history.push({ asOf: new Date().toISOString(), medFwdEps: assessment.medFwdEps ?? null, medRevYoY: assessment.medRevYoY ?? null, rawBroken: !!assessment.rawBroken });
     }
-    sectorFund.data[cacheKey] = { asOf: new Date().toISOString(), assessment, history: history.slice(-12) };
+    sectorFund.data[cacheKey] = { asOf: new Date().toISOString(), group, assessment, history: history.slice(-12) };
     return assessment;
   }
   // Sector PRICE leg (daily) + fundamentals leg (weekly) -> one cached entry per ETF.
@@ -176,13 +177,11 @@ async function main() {
     sectorCache.data[etf] = entry; sectorData[etf] = entry;
   }
 
-  /** A company is never part of its own comparison group (matched by SEC company number, so share classes count too). */
+  /** A company is never part of its own comparison group. The SEC map is shared with the dashboard through Redis. */
   async function sectorHealthFor(symbol, key) {
     if (!key || !sectorData[key]) return sectorData;
-    const cik = async s => { try { return await getCik(s); } catch (_) { return null; } };
-    const members = mb.constituentsFor(key), own = await cik(symbol), others = [];
-    for (const m of members) if (m !== symbol && !(own && (await cik(m)) === own)) others.push(m);
-    if (others.length === members.length) return sectorData;
+    const { member, others } = await mb.peersWithout(key, symbol, s => getCik(s, { redis }));
+    if (member === false) return sectorData;
     let fund = null;
     try { fund = await ensureSectorFund(key, others, `${key}~${symbol}`); } catch (e) { console.warn(`  sector ${key} without ${symbol}: ${e.message}`); }
     return { ...sectorData, [key]: { ...sectorData[key], fund } };

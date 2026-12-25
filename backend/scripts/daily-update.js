@@ -1673,7 +1673,7 @@ async function updateMarketData() {
             const form4 = await fetchInsiderForm4(stock.symbol, TODAY);
             const form4Score = form4.state === 'OK'      // scored by the live insider rules, on verified trades
               ? analyzer.calculateScore(priceData, { ...fundamentals }, technicals, ratings, null, form4, capexException).insider : null;
-            const bn = v => `$${(v / 1e9).toFixed(1)}bn`;
+            const bn = v => `${v < 0 ? '-' : ''}USD ${(Math.abs(v) / 1e9).toFixed(1)}bn`;
             const cap = fundamentals.marketCapM > 0 ? fundamentals.marketCapM * 1e6 : null;
             const sources = [
               secCash.state === 'OK'

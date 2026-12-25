@@ -2197,6 +2197,16 @@
    "module": "lib/multibagger",
    "function": "isCyclicalKey",
    "reason": "wrapper over lib/industry.isCyclicalKey (registered)"
+  },
+  {
+   "module": "lib/multibagger",
+   "function": "peersWithout",
+   "reason": "picks which companies form a comparison group; calculates no figure"
+  },
+  {
+   "module": "lib/multibagger",
+   "function": "sectorViewFor",
+   "reason": "picks which companies form a comparison group; calculates no figure"
   }
  ]
 }
