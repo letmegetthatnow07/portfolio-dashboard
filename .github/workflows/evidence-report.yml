@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       symbols:
-        description: 'Tickers, comma separated (blank = all holdings; slow)'
+        description: 'Tickers, comma separated (blank = every symbol scored on the latest recorded date; slow)'
         required: false
         default: ''
 
