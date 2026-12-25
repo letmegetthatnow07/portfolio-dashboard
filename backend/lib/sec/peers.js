@@ -6,6 +6,7 @@
  */
 const { secGet } = require('../shared/sec');
 const { PARAMS } = require('../shared/params');
+const { COST } = require('./evidence');          // same gross-margin definition as the company's own figure
 const REVENUE = ['RevenueFromContractWithCustomerExcludingAssessedTax', 'Revenues', 'RevenueFromContractWithCustomerIncludingAssessedTax', 'SalesRevenueNet'];
 const DAY = 86400000, PAGE = 100, MAX_PAGES = 100;
 
@@ -34,7 +35,7 @@ async function companiesBySic(sic, get = secGet) {
 async function frame(concept, period, get) {
   try {
     const res = await get(`https://data.sec.gov/api/xbrl/frames/us-gaap/${concept}/USD/${period}.json`, { timeout: 60000 });
-    return new Map((res.data?.data || []).map(r => [Number(r.cik), r.val]));
+    return new Map((res.data?.data || []).map(r => [Number(r.cik), { val: r.val, end: r.end }]));
   } catch (e) {
     if (e.response?.status === 404) return new Map();             // nobody used this field that quarter
     throw e;
@@ -58,22 +59,35 @@ async function peerComparison({ cik, sic, asOf }, { get = secGet, minPeers = PAR
   let last = { state: 'INSUFFICIENT_PEERS', count: 0 };
   for (const { year, q } of recentQuarters(asOf)) {
     const now = `CY${year}Q${q}`, then = `CY${year - 1}Q${q}`;
-    const growth = new Map(), margin = new Map();
+    const growth = new Map(), margin = new Map(), size = new Map(), fields = {};
+    const load = (concept, period) => once(`${concept}:${period}`, () => frame(concept, period, get));
     for (const concept of REVENUE) {                              // same field in both quarters for any one company
-      const a = await once(`${concept}:${now}`, () => frame(concept, now, get));
-      const b = await once(`${concept}:${then}`, () => frame(concept, then, get));
-      const gp = await once(`GrossProfit:${now}`, () => frame('GrossProfit', now, get));
+      const a = await load(concept, now), b = await load(concept, then);
+      const gp = await load('GrossProfit', now), costs = [];
+      for (const c of COST) costs.push(await load(c, now));
       for (const [c, v] of a) {
-        if (growth.has(c) || !(c === own || members.has(c)) || !(v > 0) || !(b.get(c) > 0)) continue;
-        growth.set(c, v / b.get(c) - 1);
-        if (gp.has(c)) margin.set(c, gp.get(c) / v);
+        const before = b.get(c);
+        if (growth.has(c) || !(c === own || members.has(c)) || !(v.val > 0) || !(before?.val > 0)) continue;
+        if (v.end && before.end && Math.abs((Date.parse(v.end) - Date.parse(before.end)) / DAY - 365) > 20) continue;   // not the same quarter
+        growth.set(c, v.val / before.val - 1); size.set(c, v.val); fields[concept] = (fields[concept] || 0) + 1;
+        const matched = x => x && (!x.end || !v.end || x.end === v.end);
+        if (matched(gp.get(c))) margin.set(c, gp.get(c).val / v.val);
+        else { const cost = costs.map(m => m.get(c)).find(matched); if (cost) margin.set(c, (v.val - cost.val) / v.val); }
       }
     }
     const others = map => [...map].filter(([c]) => c !== own).map(([, v]) => v);
     const g = others(growth);
     if (g.length < minPeers) { if (g.length > last.count) last = { state: 'INSUFFICIENT_PEERS', count: g.length, quarter: now }; continue; }
     const m = others(margin);
-    return { state: 'OK', quarter: now, listed: members.size, growth: summary(g, growth.get(own)), margin: m.length >= minPeers ? summary(m, margin.get(own)) : null };
+    // Size context without a cut-off: the half of the group (by quarter revenue) that the company itself belongs to.
+    let sameSize = null;
+    if (size.has(own)) {
+      const sizes = others(size).sort((x, y) => x - y), middle = quantile(sizes, 0.5), big = size.get(own) >= middle;
+      const half = map => [...map].filter(([c]) => c !== own && (size.get(c) >= middle) === big).map(([, v]) => v);
+      const hg = half(growth), hm = half(margin);
+      if (hg.length >= minPeers) sameSize = { half: big ? 'larger' : 'smaller', growth: summary(hg, growth.get(own)), margin: hm.length >= minPeers ? summary(hm, margin.get(own)) : null };
+    }
+    return { state: 'OK', quarter: now, listed: members.size, fields, sameSize, growth: summary(g, growth.get(own)), margin: m.length >= minPeers ? summary(m, margin.get(own)) : null };
   }
   return { ...last, reason: `fewer than ${minPeers} other companies with matching figures` };
 }

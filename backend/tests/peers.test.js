@@ -21,6 +21,23 @@ const now = { 1: 500, 2: 110, 3: 120, 4: 130, 9: 999 }, then = { 1: 100, 2: 100,
   t(r.state === 'INSUFFICIENT_PEERS' && r.count === 2, 'too few: unknown, not widened', r);
   t((await ask([])).state === 'UNKNOWN', 'empty list is unknown');
 
+  const costs = async url => (url.includes('/CostOfRevenue/') ? { data: { data: [1, 2, 3, 4].map(cik => ({ cik, val: 55 })) } } : fake([1, 2, 3, 4], now, then)(url));
+  r = await peerComparison({ cik: '1', sic: '3674', asOf: '2026-12-25' }, { get: costs, minPeers: 3, cache: new Map() });
+  t(r.margin && r.margin.count === 3 && r.growth.count === 3, 'gross margin from revenue less cost when gross profit is absent', r);
+  const many = [1, 2, 3, 4, 5, 6, 7, 8, 9], v = Object.fromEntries(many.map(c => [c, c * 100])), w = Object.fromEntries(many.map(c => [c, 100]));
+  r = await peerComparison({ cik: '9', sic: '3674', asOf: '2026-12-25' }, { get: fake(many, v, w), minPeers: 3, cache: new Map() });
+  t(r.sameSize.half === 'larger' && r.sameSize.growth.count === 4, 'a big company is also shown against the bigger half', r.sameSize);
+  const other = await peerComparison({ cik: '1', sic: '3674', asOf: '2026-12-25' }, { get: fake(many, v, w), minPeers: 3, cache: new Map() });
+  t(other.growth.count === 8 && r.growth.count === 8, 'leaving its own group, a company stays a peer for others');
+
+  const { secGet } = require('../lib/shared/sec');
+  let calls = 0;
+  const flaky = async () => { if (++calls < 3) throw new Error('timeout of 20000ms exceeded'); return { data: 'ok' }; };
+  t((await secGet('u', {}, { get: flaky, waitMs: 1 })).data === 'ok' && calls === 3, 'a timeout is retried');
+  calls = 0;
+  await secGet('u', {}, { get: async () => { calls++; const e = new Error('no'); e.response = { status: 404 }; throw e; }, waitMs: 1 }).catch(() => {});
+  t(calls === 1, 'a 404 is not retried');
+
   const src = path.join(__dirname, '../..', 'src');
   const walk = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
   const bad = walk(src).filter(f => /\.jsx?$/.test(f)).flatMap(f => fs.readFileSync(f, 'utf8').split('\n')

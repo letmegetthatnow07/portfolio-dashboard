@@ -22,26 +22,37 @@ function parseForm4(xml) {
   })).filter(r => r.code === 'P' || r.code === 'S');
 }
 
+/**
+ * THE rule for which transaction rows count, used by every caller.
+ * A correction (4/A) replaces the original's rows for that owner, day and type. A row repeated in ANOTHER filing
+ * counts once; two identical lots inside one filing are two real lots.
+ */
+function currentRows(filings) {
+  const amended = new Set(), seen = new Set(), out = [];
+  for (const f of [...filings].sort((a, b) => (b.form === '4/A') - (a.form === '4/A'))) {
+    const mine = [];
+    for (const r of f.rows) {
+      const slot = `${r.owner}|${r.date}|${r.code}`, key = `${slot}|${r.shares}|${r.price}`;
+      if ((f.form !== '4/A' && amended.has(slot)) || seen.has(key)) continue;
+      out.push(r); mine.push(key);
+    }
+    mine.forEach(k => seen.add(k));
+    if (f.form === '4/A') f.rows.forEach(r => amended.add(`${r.owner}|${r.date}|${r.code}`));
+  }
+  return out;
+}
+
 /** filings: [{ form, rows }] -> totals. */
 function aggregate(filings, asOf) {
-  const now = Date.parse(asOf), since = now - 183 * DAY, amended = new Set(), seen = new Set();
+  const now = Date.parse(asOf), since = now - 183 * DAY;
   let bought = 0, rawBought = 0, sold = 0, buys = 0, sales = 0, plannedRows = 0, soldUSD = 0, plannedUSD = 0; const recent = new Set();
-  const ordered = [...filings].sort((a, b) => (b.form === '4/A') - (a.form === '4/A'));   // corrections first
-  for (const f of ordered) {
-    for (const r of f.rows) {
-      const slot = `${r.owner}|${r.date}|${r.code}`;
-      if (f.form !== '4/A' && amended.has(slot)) continue;
-      const key = `${slot}|${r.shares}|${r.price}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const when = Date.parse(r.date);
-      if (!(when >= since && when <= now)) continue;
-      if (!(r.shares > 0) || !(r.price > 0)) return { state: 'FAILED', reason: 'a buy or sale has no readable price' };
-      const value = r.shares * r.price;
-      if (r.code === 'P') { bought += value * titleWeight(r.title); rawBought += value; buys++; if (when >= now - 30 * DAY) recent.add(r.owner); }
-      else { sold += value * (r.plan ? 0.5 : 1); sales++; soldUSD += value; if (r.plan) { plannedRows++; plannedUSD += value; } }
-    }
-    if (f.form === '4/A') for (const r of f.rows) amended.add(`${r.owner}|${r.date}|${r.code}`);
+  for (const r of currentRows(filings)) {
+    const when = Date.parse(r.date);
+    if (!(when >= since && when <= now)) continue;
+    if (!(r.shares > 0) || !(r.price > 0)) return { state: 'FAILED', reason: 'a buy or sale has no readable price' };
+    const value = r.shares * r.price;
+    if (r.code === 'P') { bought += value * titleWeight(r.title); rawBought += value; buys++; if (when >= now - 30 * DAY) recent.add(r.owner); }
+    else { sold += value * (r.plan ? 0.5 : 1); sales++; soldUSD += value; if (r.plan) { plannedRows++; plannedUSD += value; } }
   }
   return { state: 'OK', bought, rawBought, sold, cluster30d: recent.size, buys, sales, plannedRows, soldUSD, plannedUSD, _source: 'sec-form4' };
 }
@@ -79,4 +90,4 @@ async function fetchInsiderForm4(symbol, asOf, { get = secGet } = {}) {
   }
 }
 
-module.exports = { parseForm4, aggregate, loadForm4, fetchInsiderForm4 };
+module.exports = { parseForm4, currentRows, aggregate, loadForm4, fetchInsiderForm4 };

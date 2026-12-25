@@ -203,7 +203,7 @@
     "sec": {
       "cap": 2,
       "windowSeconds": 1,
-      "minGapMs": 500
+      "minGapMs": 500, "retries": 2
     },
     "polygon": {
       "cap": 1,

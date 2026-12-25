@@ -54,23 +54,42 @@ async function report(symbol, asOf, { get = secGet, cikOf = getCik, cache = peer
     if (p.state !== 'OK') lines.push(`- Comparison group (same industry code): ${p.state}, ${p.reason}${p.count != null ? ` (found ${p.count})` : ''}`);
     else lines.push('', `Comparison with other SIC ${submissions.sic} filers, quarter ${p.quarter} (trial: nothing scores it yet)`, '',
       '| Measure | This company | Lower quarter | Middle | Upper quarter | Percentile | Peers |', '|---|---|---|---|---|---|---|',
-      row('Revenue growth on a year earlier', p.growth), ...(p.margin ? [row('Gross margin', p.margin)] : []), '');
+      row('Revenue growth on a year earlier', p.growth), ...(p.margin ? [row('Gross margin', p.margin)] : []),
+      ...(p.sameSize ? [row(`Revenue growth, ${p.sameSize.half} half by size`, p.sameSize.growth), ...(p.sameSize.margin ? [row(`Gross margin, ${p.sameSize.half} half by size`, p.sameSize.margin)] : [])] : []), '',
+      `- Revenue fields in the group: ${Object.entries(p.fields).map(([k, n]) => `${k} ${n}`).join(', ')}`);
   } catch (e) { lines.push(`- Comparison group: not available (${why(e)})`); }
+
+  const r = b.resilience, money = x => (x ? bn(x.val) : 'not reported'), times = v => (v == null ? '-' : `${v.toFixed(1)}x`);
+  lines.push(`- Balance sheet: cash ${money(r.cash)}, short-term investments ${money(r.shortInvestments)}; debt due within a year ${money(r.debtDueSoon)}, longer-term debt ${money(r.debtLong)}, lease liabilities ${money(r.leases)}`);
+  lines.push(`- Current assets to current liabilities ${times(r.currentRatio)}; operating profit to interest cost ${times(r.interestCover)}`);
+  lines.push(`- Stock-based pay: ${pct(r.sbcOfRevenue)} of revenue, ${pct(r.sbcOfOcf)} of operating cash`);
+  lines.push(`- Change in a year: revenue ${pct(r.revenueChange)}, receivables ${pct(r.receivablesChange)}, inventory ${pct(r.inventoryChange)}`);
 
   try {
     const since = new Date(Date.parse(asOf) - 4 * 183 * 86400000).toISOString().slice(0, 10);
     ({ filings } = await loadForm4(cik, since, { get, maxFilings: 4000 }));
   } catch (e) { return lines.concat(`- Insider filings: not available (${why(e)}). This is missing data, not "no activity".`).join('\n'); }
-  const w = E.insiderWindows(filings, b.shares, asOf);
+  const w = E.insiderWindows(filings, b.shares, asOf, b.outstanding);
   const buys = filings.flatMap(f => f.rows).filter(r => r.code === 'P' && Date.parse(asOf) - Date.parse(r.date) < 183 * 86400000).length;
   lines.push(`- Insiders: ${filings.length} filings in 24 months; ${buys} buy rows in the last 6 months`);
-  if (w.state !== 'OK') lines.push(`- Unusual-selling flag: unknown (${w.reason})`);
+  if (w.state !== 'OK') lines.push(`- Insider selling comparison: unknown (${w.reason})`);
   else {
-    lines.push('', '| Six months to | Officers and directors, no plan indicated (% of shares) | Officers and directors, pre-planned | 10% holders | Sale rows |', '|---|---|---|---|---|',
-      ...w.windows.map(x => `| ${x.to} | ${(100 * x.noPlan).toFixed(3)}% | ${(100 * x.planned).toFixed(3)}% | ${(100 * x.holders).toFixed(3)}% | ${x.rows} |`), '',
-      `- Unusual selling: **${w.unusual ? 'YES (a flag to look at, not a score)' : 'no'}**`);
+    const n = v => Math.round(v).toLocaleString('en-US');
+    lines.push('', '| Six months to | Officers/directors, no plan indicated (shares) | As % of shares outstanding | Sellers | Pre-planned (shares) | 10% holders (shares) |', '|---|---|---|---|---|---|',
+      ...w.windows.map(x => `| ${x.to} | ${n(x.noPlan)} | ${x.pct == null ? 'unknown' : `${(100 * x.pct).toFixed(3)}%`} | ${x.sellers} | ${n(x.planned)} | ${n(x.holders)} |`), '',
+      `- Latest six months is the highest of the four: **${w.latestIsHighest ? 'yes' : 'no'}**${w.latestIsHighest && w.timesPreviousHigh ? ` (${w.timesPreviousHigh.toFixed(1)} times the next highest)` : ''}. A fact, not a warning: no size test is applied.`);
   }
   return lines.join('\n');
+}
+
+/** What was NOT assessed, so a short report never looks like a complete one. */
+function coverage(done) {
+  const where = test => done.filter(([, t]) => test.test(t)).map(([s]) => s);
+  const row = (name, list) => `| ${name} | ${list.length} | ${list.join(', ') || '-'} |`;
+  return ['### Coverage', '', '| | Count | Which |', '|---|---|---|', row('Examined', done.map(d => d[0])),
+    row('No SEC company number', where(/No SEC company number/)), row('Operating formulas not applicable or unknown', where(/formulas: \*\*(NOT_APPLICABLE|UNKNOWN)/)),
+    row('Cash flow not usable', where(/- Cash flow:|no US-GAAP facts/)), row('No comparison group', where(/Comparison group/)),
+    row('Insider comparison unknown', where(/Insider selling comparison: unknown|Insider filings: not available/)), row('Failed to read', where(/could not be read|- Failed:/))].join('\n');
 }
 
 async function main() {
@@ -78,11 +97,16 @@ async function main() {
   const csv = fs.readFileSync(path.join(__dirname, '../data/score_history.csv'), 'utf8');
   const out = text => { console.log(text); if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${text}\n\n`); };
   out(`## SEC evidence report, ${asOf} (information only: no score or signal uses it)`);
+  const done = [];
   for (const symbol of symbolsToCheck(process.env.SYMBOLS, csv)) {
-    try { out(await report(symbol, asOf)); }               // written as each company finishes
-    catch (e) { out(`### ${symbol}\n- Failed: ${why(e)}`); }
+    let text;
+    try { text = await report(symbol, asOf); }
+    catch (e) { text = `### ${symbol}\n- Failed: ${why(e)}`; }
+    out(text);                                              // written as each company finishes
+    done.push([symbol, text]);
   }
+  out(coverage(done));
 }
 
 if (require.main === module) main().catch(e => { console.error(e); process.exit(1); });
-module.exports = { report, symbolsToCheck };
+module.exports = { report, symbolsToCheck, coverage };

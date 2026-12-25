@@ -22,9 +22,18 @@ async function throttle() {
   _last = Date.now();
 }
 
-async function secGet(url, opts = {}) {
-  await throttle();
-  return axios.get(url, { timeout: 12000, ...opts, headers: { 'User-Agent': userAgent(), ...(opts.headers || {}) } });
+const passing = e => !e.response ? /timeout|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up/i.test(`${e.code} ${e.message}`) : e.response.status === 429 || e.response.status >= 500;
+
+async function secGet(url, opts = {}, { get = axios.get, retries = PARAMS.providers.sec.retries, waitMs = 2000 } = {}) {
+  for (let attempt = 0; ; attempt++) {
+    await throttle();
+    try {
+      return await get(url, { timeout: 12000, ...opts, headers: { 'User-Agent': userAgent(), ...(opts.headers || {}) } });
+    } catch (e) {
+      if (attempt >= retries || !passing(e)) throw e;            // a 404 or 403 is an answer, not a hiccup
+      await new Promise(r => setTimeout(r, waitMs * (attempt + 1)));
+    }
+  }
 }
 
 /** symbol -> 10-digit CIK. Downloads the SEC file at most once per process. */

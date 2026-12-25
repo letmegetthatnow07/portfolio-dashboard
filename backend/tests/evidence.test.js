@@ -1,6 +1,6 @@
 'use strict';
 const E = require('../lib/sec/evidence');
-const { report, symbolsToCheck } = require('../scripts/evidence-report');
+const { report, symbolsToCheck, coverage } = require('../scripts/evidence-report');
 let pass = 0, fail = 0;
 const t = (ok, name, x) => { ok ? pass++ : (fail++, console.log('FAIL', name, JSON.stringify(x) ?? '')); };
 
@@ -14,11 +14,13 @@ t(Math.abs(E.dilution(gaapShares).change - 0.05) < 1e-9, 'dilution against the s
 const hist = E.shareHistory({ WeightedAverageNumberOfDilutedSharesOutstanding: { units: { shares } } });
 const sale = (date, n, plan = false) => ({ form: '4', rows: [{ owner: 'a', code: 'S', date, shares: n, price: 10, plan }] });
 let w = E.insiderWindows([sale('2026-11-01', 20), sale('2026-03-01', 10), sale('2025-09-01', 5), sale('2025-03-01', 5), sale('2026-11-02', 500, true)], hist, '2026-12-25');
-t(w.state === 'OK' && w.unusual === true && w.windows[0].noPlan === 0.02 && w.windows[0].planned === 0.5, 'latest window above all three; planned kept apart', w);
+t(w.state === 'OK' && w.latestIsHighest === true && w.timesPreviousHigh === 2 && w.windows[0].noPlan === 20 && w.windows[0].planned === 500 && w.windows[0].pct === null, 'highest of four; planned apart; no percentage without a real share count', w);
 w = E.insiderWindows([sale('2026-11-01', 8), sale('2026-03-01', 10)], hist, '2026-12-25');
-t(w.unusual === false, 'not above every earlier window: no flag');
+t(w.latestIsHighest === false, 'not above every earlier window');
+w = E.insiderWindows([sale('2026-11-01', 20)], hist, '2026-12-25', [{ end: '2026-09-30', val: 2000 }]);
+t(w.windows[0].pct === 0.01 && w.windows[0].sellers === 1, 'percentage uses shares outstanding, not the EPS average', w.windows[0]);
 w = E.insiderWindows([], hist, '2026-12-25');
-t(w.state === 'OK' && w.unusual === false, 'checked, nothing sold');
+t(w.state === 'OK' && w.latestIsHighest === false, 'checked, nothing sold');
 t(E.insiderWindows([], hist.slice(-2), '2026-12-25').state === 'UNKNOWN', 'short history: unknown');
 t(E.insiderWindows([], E.shareHistory({ WeightedAverageNumberOfDilutedSharesOutstanding: { units: { shares: [...shares.slice(0, 7), q('2026-09-30', 4000)] } } }), '2026-12-25').state === 'UNKNOWN', 'split: unknown');
 
@@ -40,6 +42,11 @@ t(symbolsToCheck(' lly, goog ', '').join() === 'LLY,GOOG' && symbolsToCheck('', 
   t(out.includes('free $0.00bn') && out.includes('Insiders: 0 filings') && out.includes('APPLICABLE'), 'end to end', out);
   const down = await report('X', '2026-12-25', { cikOf: async () => '0000000003', get: async () => { const e = new Error('x'); e.response = { status: 403 }; throw e; } });
   t(down.includes('SEC answered 403'), 'a refusal is reported, not hidden');
+    const inst = (end, val) => ({ end, val, filed: end });
+  const bs = E.resilience({ CashAndCashEquivalentsAtCarryingValue: { units: { USD: [inst('2026-09-30', 50)] } }, InventoryNet: { units: { USD: [inst('2025-09-30', 100), inst('2026-09-30', 150)] } } }, '2026-12-25');
+  t(bs.cash.val === 50 && bs.debtLong === null && bs.inventoryChange === 0.5 && bs.interestCover === null, 'not reported is not zero', bs);
+  const sum = coverage([['A', '### A\n- No SEC company number'], ['B', '### B\n- Cash flow: x']]);
+  t(sum.includes('| Cash flow not usable | 1 | B |') && sum.includes('| Examined | 2 |'), 'coverage summary', sum);
   console.log(fail ? `FAILED ${fail}` : `OK: ${pass} evidence tests passed`);
   process.exit(fail ? 1 : 0);
 })();

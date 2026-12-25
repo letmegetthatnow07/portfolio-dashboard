@@ -47,5 +47,8 @@ t(r.capex === 150 && r.capexFallback === false, 'usual field wins over the fallb
 r = parseForm4(doc(tx('S', '2026-11-01', 10, 60), '<isTenPercentOwner>1</isTenPercentOwner>'));
 t(r[0].holderOnly === true, '10% holder is not management', r);
 t(parseForm4(doc(tx('S', '2026-11-01', 10, 60), '<isTenPercentOwner>1</isTenPercentOwner><isDirector>true</isDirector>'))[0].holderOnly === false, 'a director who owns 10% is management');
+const two = parseForm4(doc(tx('S', '2026-11-01', 10, 60) + tx('S', '2026-11-01', 10, 60)));
+t(aggregate([{ form: '4', rows: two }], '2026-12-23').sold === 1200, 'two identical lots in one filing are two lots');
+t(aggregate([{ form: '4', rows: two }, { form: '4', rows: two }], '2026-12-23').sold === 1200, 'the same filing twice counts once');
 console.log(fail ? `FAILED ${fail}` : `OK: ${pass} sec-trial tests passed`);
 process.exit(fail ? 1 : 0);

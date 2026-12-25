@@ -4,6 +4,7 @@
  * A number that cannot be established is null or UNKNOWN, never zero.
  */
 const { ttm, cashFlowTTM } = require('./cashflow');
+const { currentRows } = require('./form4');
 const DAY = 86400000;
 const days = (a, b) => (Date.parse(b) - Date.parse(a)) / DAY;
 const iso = t => new Date(t).toISOString().slice(0, 10);
@@ -58,13 +59,22 @@ function dilution(gaap) {
   return then ? { change: now.val / then.val - 1, end: now.end } : null;
 }
 
+/** Actual shares outstanding on filing cover pages / balance sheets, as first reported. Not the EPS average. */
+function outstandingHistory(facts) {
+  for (const list of [facts?.facts?.dei?.EntityCommonStockSharesOutstanding?.units?.shares, facts?.facts?.['us-gaap']?.CommonStockSharesOutstanding?.units?.shares]) {
+    const first = new Map();
+    for (const e of list || []) if (e.val > 0 && (!first.has(e.end) || first.get(e.end).filed > e.filed)) first.set(e.end, e);
+    if (first.size) return [...first.values()].sort((a, b) => a.end.localeCompare(b.end));
+  }
+  return [];
+}
+
 /**
- * Sales with no Rule 10b5-1 plan indicated, as a share of the company, in four consecutive six-month windows.
- * Sales by 10% holders who are not officers or directors are shown apart and do not raise the flag.
- * Flag only: true when the latest window is above all three before it. It never changes a score.
- * filings must cover all four windows; a share split or missing share count makes the answer UNKNOWN.
+ * Sales by officers and directors with no Rule 10b5-1 plan indicated, in four consecutive six-month windows.
+ * A FACT, not a warning: "latest is the highest of the four" applies no size test and never changes a score.
+ * history = diluted share counts, used only to spot a split. outstanding = point-in-time shares for the percentage.
  */
-function insiderWindows(filings, history, asOf) {
+function insiderWindows(filings, history, asOf, outstanding = []) {
   const HALF = 183 * DAY, now = Date.parse(asOf), start = now - 4 * HALF;
   const inRange = history.filter(h => Date.parse(h.end) >= start - 120 * DAY);
   if (inRange.length < 2 || Date.parse(inRange[0].end) > start + 120 * DAY) return { state: 'UNKNOWN', reason: 'share count history does not cover 24 months' };
@@ -72,23 +82,71 @@ function insiderWindows(filings, history, asOf) {
     const r = inRange[i].val / inRange[i - 1].val;
     if (r > 1.5 || r < 1 / 1.5) return { state: 'UNKNOWN', reason: `share count jumps between ${inRange[i - 1].end} and ${inRange[i].end} (split or merger): windows are not comparable` };
   }
-  const sharesAt = date => [...history].reverse().find(h => h.end <= date)?.val ?? null;
-  const windows = [0, 1, 2, 3].map(i => ({ to: iso(now - i * HALF), planned: 0, noPlan: 0, holders: 0, rows: 0 }));
-  const seen = new Set();
-  for (const f of [...filings].sort((a, b) => (b.form === '4/A') - (a.form === '4/A'))) for (const r of f.rows) {
+  const sharesAt = date => {
+    const hit = [...outstanding].reverse().find(h => h.end <= date);
+    return hit && Date.parse(date) - Date.parse(hit.end) <= 200 * DAY ? hit.val : null;
+  };
+  const windows = [0, 1, 2, 3].map(i => ({ to: iso(now - i * HALF), planned: 0, noPlan: 0, holders: 0, rows: 0, pct: 0, sellers: new Set() }));
+  for (const r of currentRows(filings)) {
     if (r.code !== 'S') continue;
-    const key = `${r.owner}|${r.date}|${r.shares}|${r.price}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
     const age = now - Date.parse(r.date);
     if (!(age >= 0 && age < 4 * HALF)) continue;
-    const total = sharesAt(r.date);
-    if (!(r.shares > 0) || !total) return { state: 'UNKNOWN', reason: 'a sale lacks a share count' };
-    const w = windows[Math.floor(age / HALF)];
-    w[r.holderOnly ? 'holders' : r.plan ? 'planned' : 'noPlan'] += r.shares / total; w.rows++;
+    if (!(r.shares > 0)) return { state: 'UNKNOWN', reason: 'a sale lacks a share count' };
+    const w = windows[Math.floor(age / HALF)], kind = r.holderOnly ? 'holders' : r.plan ? 'planned' : 'noPlan';
+    w[kind] += r.shares; w.rows++;
+    if (kind === 'noPlan') {
+      w.sellers.add(r.owner);
+      const total = sharesAt(r.date);
+      w.pct = w.pct == null || !total ? null : w.pct + r.shares / total;
+    }
   }
-  const [last, ...prior] = windows;
-  return { state: 'OK', windows, unusual: last.noPlan > 0 && prior.every(p => last.noPlan > p.noPlan) };
+  windows.forEach(w => { w.sellers = w.sellers.size; });
+  const [last, ...prior] = windows, high = Math.max(...prior.map(p => p.noPlan));
+  return { state: 'OK', windows, latestIsHighest: last.noPlan > 0 && last.noPlan > high, timesPreviousHigh: high > 0 ? last.noPlan / high : null };
+}
+
+const latestInstant = (gaap, names, asOf, maxAge = 200) => {
+  for (const name of names) {
+    const rows = (gaap[name]?.units?.USD || []).filter(e => !e.start && e.end <= asOf && days(e.end, asOf) <= maxAge);
+    if (rows.length) {
+      const top = rows.sort((a, b) => b.end.localeCompare(a.end) || String(b.filed).localeCompare(String(a.filed)))[0];
+      return { val: top.val, end: top.end, field: name };
+    }
+  }
+  return null;                                                    // not reported is NOT zero
+};
+
+/** Change against the balance-sheet figure one year before. */
+const yearChange = (gaap, names, asOf) => {
+  const now = latestInstant(gaap, names, asOf);
+  if (!now) return null;
+  const then = (gaap[now.field].units.USD || []).filter(e => !e.start && Math.abs(days(e.end, now.end) - 365) <= 20).pop();
+  return then && then.val > 0 ? now.val / then.val - 1 : null;
+};
+
+/** Balance sheet, stock pay and working capital. Items are shown separately; nothing is netted from partial data. */
+function resilience(gaap, asOf) {
+  const at = names => latestInstant(gaap, names, asOf);
+  const flow = names => best(gaap, names);
+  const revenue = flow(REVENUE), sbc = flow(['ShareBasedCompensation', 'AllocatedShareBasedCompensationExpense']);
+  const ocf = flow(['NetCashProvidedByUsedInOperatingActivities']), op = flow(['OperatingIncomeLoss']);
+  const interest = flow(['InterestExpense', 'InterestExpenseNonoperating', 'InterestExpenseDebt']);
+  const same = (a, b) => a && b && a.end === b.end;
+  const current = at(['AssetsCurrent']), owed = at(['LiabilitiesCurrent']);
+  return {
+    cash: at(['CashAndCashEquivalentsAtCarryingValue']),
+    shortInvestments: at(['ShortTermInvestments', 'MarketableSecuritiesCurrent', 'AvailableForSaleSecuritiesDebtSecuritiesCurrent']),
+    debtDueSoon: at(['DebtCurrent', 'LongTermDebtCurrent']),
+    debtLong: at(['LongTermDebtNoncurrent']),
+    leases: at(['OperatingLeaseLiabilityNoncurrent']),
+    currentRatio: same(current, owed) && owed.val > 0 ? current.val / owed.val : null,
+    interestCover: same(op, interest) && interest.val > 0 ? op.val / interest.val : null,
+    sbcOfRevenue: same(sbc, revenue) && revenue.val > 0 ? sbc.val / revenue.val : null,
+    sbcOfOcf: same(sbc, ocf) && ocf.val > 0 ? sbc.val / ocf.val : null,
+    receivablesChange: yearChange(gaap, ['AccountsReceivableNetCurrent'], asOf),
+    inventoryChange: yearChange(gaap, ['InventoryNet'], asOf),
+    revenueChange: revenue && (() => { const before = ttm((gaap[REVENUE.find(n => ttm(gaap[n]?.units?.USD)?.end === revenue.end)]?.units?.USD || []).filter(e => e.end <= iso(Date.parse(revenue.end) - 350 * DAY))); return before && before.val > 0 && Math.abs(days(before.end, revenue.end) - 365) <= 20 ? revenue.val / before.val - 1 : null; })(),
+  };
 }
 
 /** Everything the report shows for one company, from one companyfacts document. */
@@ -100,7 +158,7 @@ function businessFacts(facts, asOf) {
   const past = cashFlowTTM({ facts: { 'us-gaap': asAt(gaap, yearAgo) } }, yearAgo);
   const margins = c => (c.state === 'OK' ? { ocf: c.ocf / c.revenue, fcf: c.fcf / c.revenue } : null);
   const gm = grossMargin(gaap), gmPast = grossMargin(asAt(gaap, yearAgo));
-  return { state: 'OK', cash, margins: margins(cash), marginsYearAgo: margins(past), grossMargin: gm, grossMarginYearAgo: gmPast, dilution: dilution(gaap), shares: shareHistory(gaap) };
+  return { state: 'OK', cash, margins: margins(cash), marginsYearAgo: margins(past), grossMargin: gm, grossMarginYearAgo: gmPast, dilution: dilution(gaap), shares: shareHistory(gaap), outstanding: outstandingHistory(facts), resilience: resilience(gaap, asOf) };
 }
 
-module.exports = { applicability, grossMargin, asAt, shareHistory, dilution, insiderWindows, businessFacts };
+module.exports = { outstandingHistory, resilience, COST, applicability, grossMargin, asAt, shareHistory, dilution, insiderWindows, businessFacts };
