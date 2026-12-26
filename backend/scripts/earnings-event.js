@@ -2,22 +2,13 @@
 'use strict';
 
 /**
- * EARNINGS EVENT ANALYSER
+ * EARNINGS EVENT RECORDER (numbers only, no AI)
  *
- * Runs as a GitHub Action step in the EOD master job — AFTER the main pipeline.
- *
- *  A. EVERY run: refresh each stock's reported-quarter surprise history (revenue and EPS, actual vs analyst estimate)
- *     from the Finnhub earnings calendar -> Redis earnings_surprise_{SYMBOL}. These are plain numbers, no AI involved.
- *     Running nightly (not only on report day) also picks up actuals that Finnhub fills in a day or two late.
- *     Consumers: backend/lib/earnings-context.js (daily-update.js and multibagger.js).
- *  B. On report day only:
- *     1. Finnhub /calendar/earnings -> which portfolio stocks report today
- *     2. SEC EDGAR submissions -> fetch the ex-99.1 press release from today's 8-K
- *     3. Google Gemini Flash -> structured JSON analysis (guidance direction, thesis confirms/risks, tone)
- *        Where real actual-vs-estimate numbers exist they OVERRIDE Gemini's beat/miss booleans.
- *     4. Redis -> earnings_event_{SYMBOL} with 90-day TTL
- *
- * Dashboard reads earnings_event_{SYMBOL} and earnings_surprise_{SYMBOL} for the Earnings card.
+ * Runs first in the EOD job.
+ *  A. EVERY run: refresh each stock's reported-quarter surprise history (revenue and EPS, actual vs estimate)
+ *     from the Finnhub earnings calendar -> Redis earnings_surprise_{SYMBOL}.
+ *  B. On report day: store the estimates and actuals -> Redis earnings_event_{SYMBOL} (90 days) and Supabase.
+ *     The press release is not read or interpreted: scores use filed or reported numbers only.
  */
 
 const axios  = require('axios');
@@ -27,17 +18,17 @@ require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
 const { createClient: createRedisClient }    = require('redis');
 const { createClient: createSupabaseClient } = require('@supabase/supabase-js');
 const ec = require('../lib/earnings-context');
-const { secGet, getCik } = require('../lib/shared/sec');
+const { sessionDate } = require('../lib/market-calendar');
 const { isFundLikeRecord } = require('../lib/shared/instrument');
 
 // ─── CONSTANTS ────────────────────────────────────────────────────────────────
 
-const GEMINI_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
 const TTL_SECONDS     = 90 * 24 * 60 * 60;  // 90 days in Redis
 const SURPRISE_WINDOW_DAYS = 430;           // ~4-5 reported quarters
 const SURPRISE_KEEP        = 6;
 const DAY = 86400000;
 let surpriseFailed = 0;
+let logFailed = 0;
 
 // ─── CLIENTS ──────────────────────────────────────────────────────────────────
 
@@ -55,9 +46,6 @@ const supabase = createSupabaseClient(
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const isoDay = d => new Date(d).toISOString().split('T')[0];
-
-// ─── MARKET HOLIDAY GUARD ─────────────────────────────────────────────────────
-
 
 // ─── PORTFOLIO ────────────────────────────────────────────────────────────────
 
@@ -134,7 +122,7 @@ async function refreshSurprises(symbols) {
 // ─── STEP B1: WHO REPORTS TODAY ───────────────────────────────────────────────
 
 async function getEarningsToday(symbols) {
-  const today = new Date().toISOString().split('T')[0];
+  const today = sessionDate();
   const reportingToday = [];
   for (const symbol of symbols) {
     try {
@@ -164,184 +152,6 @@ async function getEarningsToday(symbols) {
   return reportingToday;
 }
 
-// ─── STEP B2: FETCH EARNINGS PRESS RELEASE ────────────────────────────────────
-
-async function getCIK(symbol) {
-  try { return await getCik(symbol); } catch (e) { return null; }   // shared SEC client: one map per process, real contact in the User-Agent
-}
-
-async function fetchEarningsPressRelease(symbol) {
-  const cik = await getCIK(symbol);
-  if (!cik) return null;
-
-  try {
-    const res = await secGet(`https://data.sec.gov/submissions/CIK${cik}.json`, { timeout: 10000 });
-
-    const filings = res.data?.filings?.recent;
-    if (!filings) return null;
-
-    const today     = new Date().toISOString().split('T')[0];
-    const yesterday = (() => { const y = new Date(); y.setDate(y.getDate() - 1); return y.toISOString().split('T')[0]; })();
-
-    const idx = filings.form?.findIndex(
-      (form, i) => form === '8-K' &&
-        (filings.filingDate[i] === today || filings.filingDate[i] === yesterday)
-    );
-    if (idx === -1 || idx == null) {
-      console.log(`  ${symbol}: No 8-K filed today`);
-      return null;
-    }
-
-    const accessionRaw = filings.accessionNumber[idx].replace(/-/g, '');
-    const cikNum       = cik.replace(/^0+/, '');
-
-    // Use structured index.json instead of parsing index.htm HTML.
-    // index.json has { directory: { item: [{ name, type, size }] } } — reliable regardless
-    // of how the company names its exhibit files (ex991.htm, pressrelease.htm, etc.)
-    const indexJsonUrl = `https://www.sec.gov/Archives/edgar/data/${cikNum}/${accessionRaw}/index.json`;
-    let ex991Name = null;
-    try {
-      const idxRes = await secGet(indexJsonUrl, { timeout: 8000 });
-      const items = idxRes.data?.directory?.item ?? [];
-      const ex991Item = items.find(i =>
-        i.type === 'EX-99.1' ||
-        i.type === 'EX-99' ||
-        /ex-?99[-_.]?1/i.test(i.name ?? '')
-      );
-      ex991Name = ex991Item?.name ?? null;
-    } catch (e) {
-      console.warn(`  ${symbol}: index.json fetch failed (${e.message}) — trying filename regex fallback`);
-    }
-
-    // Fallback: if index.json failed, try index.htm HTML regex (original approach)
-    if (!ex991Name) {
-      try {
-        const accessionFormatted = filings.accessionNumber[idx];
-        const htmUrl = `https://www.sec.gov/Archives/edgar/data/${cikNum}/${accessionRaw}/${accessionFormatted}-index.htm`;
-        const htmRes = await secGet(htmUrl, { timeout: 8000 });
-        const match = htmRes.data.match(
-          /href="([^"]*(?:ex-?99[-_.]?1|exhibit[-_]?99[-_.]?1|ex99[-_.]?1|pressrelease)[^"]*\.htm[^"]*)"[^>]*>/i
-        );
-        if (match) {
-          ex991Name = match[1].split('/').pop();
-        }
-      } catch (e) { /* htm fallback also failed */ }
-    }
-
-    if (!ex991Name) {
-      console.log(`  ${symbol}: 8-K filed but no ex-99.1 press release found`);
-      return { summary: `8-K filed ${today}`, source: 'filing_index' };
-    }
-
-    const docUrl = `https://www.sec.gov/Archives/edgar/data/${cikNum}/${accessionRaw}/${ex991Name}`;
-    const docRes = await secGet(docUrl, { timeout: 10000 });
-
-    const text = docRes.data
-      .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, '')
-      .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, '')
-      .replace(/<[^>]+>/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 8000);
-
-    console.log(`  ${symbol}: Press release fetched (${text.length} chars)`);
-    return { text, source: 'ex-99.1' };
-
-  } catch (e) {
-    console.warn(`  ${symbol}: Press release fetch failed — ${e.message}`);
-    return null;
-  }
-}
-
-// ─── STEP B3: GEMINI FLASH ANALYSIS ───────────────────────────────────────────
-
-async function analyseWithGemini(symbol, pressReleaseText, earningsMetadata) {
-  if (!process.env.GEMINI_API_KEY) {
-    console.warn('⚠ GEMINI_API_KEY not set — skipping LLM analysis');
-    return null;
-  }
-
-  const epsStr = earningsMetadata.epsEstimate != null
-    ? `$${earningsMetadata.epsEstimate}`
-    : 'not available';
-  const revStr = earningsMetadata.revenueEstimate != null
-    ? `$${(earningsMetadata.revenueEstimate / 1e6).toFixed(0)}M`
-    : 'not available';
-
-  const prompt = `You are reviewing an earnings press release on behalf of a long-horizon equity investor.
-
-INVESTOR MANDATE:
-- Concentrated portfolio (15-20 stocks), targeting 22% CAGR
-- Holding period: 3-7 years minimum
-- Framework: fundamentals-first compounder — ROIC durability, FCF quality, revenue growth trajectory
-- Reading as a current HOLDER, not a prospective buyer
-
-STOCK: ${symbol}
-CONSENSUS EPS ESTIMATE: ${epsStr}
-CONSENSUS REVENUE ESTIMATE: ${revStr}
-
-EARNINGS PRESS RELEASE:
-${pressReleaseText}
-
-Analyse this through the lens of a long-term holder. Your job is to assess whether the long-term investment case is strengthening, stable, or weakening based on this result.
-
-Rules:
-- Cite specific numbers from the release (percentages, dollar figures, units)
-- Focus on what CHANGED vs prior expectations, not what was already known
-- Identify anything that threatens the multi-year thesis specifically
-- Ignore short-term noise (fx rates, one-time items) unless they indicate structural change
-- Be conservative — a miss that management explains away is still a miss
-- Revenue versus the consensus estimate matters most: state the reported revenue and whether it is above or below the estimate
-
-Return ONLY a JSON object:
-- eps_beat: boolean or null (null if no estimate available)
-- revenue_beat: boolean or null (null if no estimate available)
-- guidance_direction: "raised", "lowered", "maintained", or "none"
-- thesis_confirms: up to 3 strings — evidence the long-term investment case is intact (cite numbers)
-- thesis_risks: up to 3 strings — evidence that threatens the multi-year thesis (cite numbers)
-- management_confidence: integer 1-5 (1=heavily hedging language, 3=balanced, 5=unusually confident)
-- summary: single sentence for a long-term holder, max 25 words, no filler phrases`;
-
-  try {
-    const res = await axios.post(
-      `${GEMINI_ENDPOINT}?key=${process.env.GEMINI_API_KEY}`,
-      {
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: 'object',
-            properties: {
-              eps_beat:              { type: 'boolean' },
-              revenue_beat:          { type: 'boolean' },
-              guidance_direction:    { type: 'string', enum: ['raised', 'lowered', 'maintained', 'none'] },
-              thesis_confirms:       { type: 'array', items: { type: 'string' }, maxItems: 3 },
-              thesis_risks:          { type: 'array', items: { type: 'string' }, maxItems: 3 },
-              management_confidence: { type: 'integer', minimum: 1, maximum: 5 },
-              summary:               { type: 'string' },
-            },
-            required: ['eps_beat', 'revenue_beat', 'guidance_direction',
-                       'thesis_confirms', 'thesis_risks', 'management_confidence', 'summary'],
-          },
-          temperature: 0.1,
-        },
-      },
-      { timeout: 30000 }
-    );
-
-    const raw = res.data?.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!raw) throw new Error('Empty Gemini response');
-
-    const parsed = JSON.parse(raw);
-    console.log(`  ${symbol} Gemini verdict: ${parsed.summary}`);
-    return parsed;
-
-  } catch (e) {
-    console.warn(`  ${symbol}: Gemini analysis failed — ${e.message}`);
-    return null;
-  }
-}
-
 // ─── STEP B4: WRITE TO REDIS ──────────────────────────────────────────────────
 
 async function saveToRedis(symbol, payload) {
@@ -369,24 +179,18 @@ async function logToSupabase(symbol, date, payload) {
       .upsert({
         symbol,
         date,
+        event_type:         'RESULTS_RELEASED',
         form:               '8-K-earnings',
         quarter:            payload.quarter                    ?? null,
         year:               payload.year                       ?? null,
-        eps_beat:           payload.gemini?.eps_beat           ?? null,
-        revenue_beat:       payload.gemini?.revenue_beat       ?? null,
-        guidance_direction: payload.gemini?.guidance_direction ?? null,
-        management_tone:    payload.gemini?.management_confidence ?? null,
-        summary:            payload.gemini?.summary            ?? null,
-        thesis_risks:       payload.gemini?.thesis_risks       ?? [],
-        thesis_confirms:    payload.gemini?.thesis_confirms    ?? [],
+        eps_beat:           payload.gemini.eps_beat,
+        revenue_beat:       payload.gemini.revenue_beat,
         raw_payload:        payload,
       }, { onConflict: 'symbol,date' });
 
-    if (error && !error.message?.includes('does not exist')) {
-      console.warn(`  Supabase log failed for ${symbol}: ${error.message}`);
-    }
+    if (error) { logFailed++; console.warn(`  Supabase log failed for ${symbol}: ${error.message}`); }
   } catch (e) {
-    // Silently skip — Supabase table may not exist yet
+    logFailed++; console.warn(`  Supabase log failed for ${symbol}: ${e.message}`);
   }
 }
 
@@ -400,7 +204,7 @@ async function main() {
   }
 
   console.log('═══════════════════════════════════════════════════════════');
-  console.log(' EARNINGS EVENT ANALYSER');
+  console.log(' EARNINGS EVENT RECORDER');
   console.log(`  Date: ${new Date().toISOString().split('T')[0]}`);
   console.log('═══════════════════════════════════════════════════════════\n');
 
@@ -418,32 +222,17 @@ async function main() {
   const reporting = await getEarningsToday(symbols);
   if (!reporting.length) {
     console.log('\n✓ No portfolio stocks report earnings today.');
-    process.exit(surpriseFailed ? 2 : 0);
+    process.exit(surpriseFailed || logFailed ? 2 : 0);
   }
 
   console.log(`\n${reporting.length} stock(s) report today:\n`);
 
-  const today = new Date().toISOString().split('T')[0];
+  const today = sessionDate();
 
   for (const stock of reporting) {
     console.log(`\n─── ${stock.symbol} ──────────────────────────────────────────`);
-
-    const pressRelease = await fetchEarningsPressRelease(stock.symbol);
-
-    let geminiResult = null;
-    if (pressRelease?.text) {
-      geminiResult = await analyseWithGemini(stock.symbol, pressRelease.text, stock);
-    } else {
-      console.log(`  ${stock.symbol}: No press release text — skipping Gemini analysis`);
-    }
-
-    // Real numbers beat an AI read: where actual and estimate are both known, they decide "beat".
     const revS = ec.surprise(stock.revenueActual, stock.revenueEstimate);
     const epsS = ec.surprise(stock.epsActual, stock.epsEstimate);
-    if (geminiResult) {
-      if (revS != null) { geminiResult.revenue_beat = revS > 0; geminiResult.revenue_beat_source = 'numbers'; }
-      if (epsS != null) { geminiResult.eps_beat     = epsS > 0; geminiResult.eps_beat_source     = 'numbers'; }
-    }
 
     const payload = {
       symbol:     stock.symbol,
@@ -459,11 +248,8 @@ async function main() {
         revenue: stock.revenueActual,
       },
       surprise: { revenuePct: revS == null ? null : revS * 100, epsPct: epsS == null ? null : epsS * 100 },
-      pressRelease: pressRelease ? {
-        available: true,
-        source:    pressRelease.source,
-      } : { available: false },
-      gemini:      geminiResult,
+      // Key name kept so the current dashboard and API keep working until Stages 8 and 9. Reported numbers only.
+      gemini: { eps_beat: epsS == null ? null : epsS > 0, revenue_beat: revS == null ? null : revS > 0, source: 'numbers' },
       processedAt: new Date().toISOString(),
     };
 
@@ -471,8 +257,8 @@ async function main() {
     await logToSupabase(stock.symbol, today, payload);
   }
 
-  console.log('\n✅ Earnings Event Analyser complete.');
-  process.exit(surpriseFailed ? 2 : 0);
+  console.log('\n✅ Earnings Event Recorder complete.');
+  process.exit(surpriseFailed || logFailed ? 2 : 0);
 }
 
 main().catch(err => {

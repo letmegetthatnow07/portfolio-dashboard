@@ -35,6 +35,7 @@ const { classifyInstrument, legacyInstrumentType } = require('../lib/shared/inst
 const { secGet, getCik } = require('../lib/shared/sec');
 const { sessionStatus, sessionDate } = require('../lib/market-calendar');
 const { createStore } = require('../lib/evidence-store');
+const { cascadeStatus } = require('../lib/cascade-status');
 
 const { createClient: createRedisClient }    = require('redis');
 const { createClient: createSupabaseClient } = require('@supabase/supabase-js');
@@ -982,45 +983,6 @@ async function detectAccountingStandard(symbol) {
   }
 }
 
-// ─── FINNHUB FILING SENTIMENT ─────────────────────────────────────────────────
-
-async function fetchFilingSentiment(symbol) {
-  try {
-    const filingsRes = await axios.get(
-      `https://finnhub.io/api/v1/stock/filings?symbol=${symbol}&token=${process.env.FINNHUB_API_KEY}`,
-      { timeout: 8000 }
-    );
-    const filings = filingsRes.data || [];
-    const recent = filings.find(f => f.form === '10-K' || f.form === '10-Q');
-    if (!recent?.accessNumber) return null;
-
-    const sentRes = await axios.get(
-      `https://finnhub.io/api/v1/stock/filings-sentiment?accessNumber=${recent.accessNumber}&token=${process.env.FINNHUB_API_KEY}`,
-      { timeout: 8000 }
-    );
-
-    const s = sentRes.data?.sentiment;
-    if (!s) return null;
-
-    const posRaw = s.positive ?? 0;
-    const negRaw = s.negative ?? 0;
-    const pos = posRaw > 1 ? posRaw / 100 : posRaw;
-    const neg = negRaw > 1 ? negRaw / 100 : negRaw;
-    if (posRaw > 1) logger.warn(`  ⚠️ fetchFilingSentiment: values out of [0,1] — normalised from ${posRaw}/${negRaw}`);
-    const net = pos - neg;
-    const score = Math.max(0, Math.min(10, 5 + (net / 0.05) * 5));
-    return {
-      score:   parseFloat(score.toFixed(1)),
-      form:    recent.form,
-      filedAt: recent.filedDate,
-      positive: pos,
-      negative: neg,
-    };
-  } catch (e) {
-    return null;
-  }
-}
-
 // ─── SEC EDGAR 8-K / 6-K MATERIAL EVENT WATCHER ─────────────────────────────
 //
 // Improvements vs original:
@@ -1230,12 +1192,13 @@ async function writeSupabaseRegimeFlags({ symbol, w1, w2, w3, w4, beta, excessRe
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+const CSV_HEADER = 'Date,Symbol,Final_Score,Regime,Action,Price,SpyPrice,Fundamentals,Technicals,Analysts,News,Insiders,Beta,ExcessReturn,W1,W2,W3,W4,SpringDays,CapexException,SharpDrop,ScoreDelta,RunId';
+
+/** Create the file, or correct a stale header line. Data rows are never touched. */
 function ensureCsv(csvPath) {
-  if (!fs.existsSync(csvPath)) {
-    fs.writeFileSync(csvPath,
-      'Date,Symbol,Final_Score,Regime,Action,Price,SpyPrice,Fundamentals,Technicals,Analysts,News,Insiders,Beta,ExcessReturn,W1,W2,W3,W4,SpringDays,CapexException,SharpDrop,ScoreDelta\n'
-    );
-  }
+  if (!fs.existsSync(csvPath)) { fs.writeFileSync(csvPath, `${CSV_HEADER}\n`); return; }
+  const text = fs.readFileSync(csvPath, 'utf8'), end = text.indexOf('\n');
+  if (end >= 0 && text.slice(0, end) !== CSV_HEADER && text.startsWith('Date,')) fs.writeFileSync(csvPath, CSV_HEADER + text.slice(end));
 }
 
 function appendCsvRow(csvPath, symbol, scoreObj, priceData, spyPrice, regimeStatus, action, beta, excessReturn, w1, w2, w3, w4, springDays, capexException, sharpDrop = false, scoreDelta = 0) {
@@ -1248,7 +1211,8 @@ function appendCsvRow(csvPath, symbol, scoreObj, priceData, spyPrice, regimeStat
     Number.isFinite(beta) ? beta.toFixed(4) : '', Number.isFinite(excessReturn) ? excessReturn.toFixed(4) : '',
     w1 ? 1 : 0, w2 ? 1 : 0, w3 ? 1 : 0, w4 ? 1 : 0,
     springDays ?? 0, capexException ? 1 : 0,
-    sharpDrop ? 1 : 0, (scoreDelta ?? 0).toFixed(2)
+    sharpDrop ? 1 : 0, (scoreDelta ?? 0).toFixed(2),
+    process.env.GITHUB_RUN_ID || ''
   ].join(',') + '\n';
   fs.appendFileSync(csvPath, line);
 }
@@ -1351,6 +1315,10 @@ function writeCashSummary(rows) {
 }
 
 async function updateMarketData() {
+  if (PARAMS.switches.systemHalt) {
+    logger.warn('systemHalt is ON in params.json: nothing is scored or written.');
+    process.exit(0);
+  }
   const storage  = new PortfolioStorage();
   const analyzer = new PriceAnalyzer();
 
@@ -1547,18 +1515,14 @@ async function updateMarketData() {
           } catch (e) { /* non-critical */ }
         }
 
-        // E7/F07 FIX: fetchFilingSentiment was called AFTER Promise.all, adding ~2s serial latency
-        // per stock (2 sequential Finnhub calls). Moved into the parallel block — saves ~36s per run.
-        let [priceData, fundamentals, technicals, ratings, insiderData, secCapex, sbcMillions, recent8K, filingSentiment] = await Promise.all([
+        let [priceData, fundamentals, technicals, ratings, insiderData, sbcMillions, recent8K] = await Promise.all([
           analyzer.fetchPrice(stock.symbol),
           instrumentIsETF ? Promise.resolve(null) : analyzer.fetchFundamentals(stock.symbol),
           analyzer.fetchTechnicals(stock.symbol),
           instrumentIsETF ? Promise.resolve(null) : analyzer.fetchRatings(stock.symbol),
           instrumentIsETF ? Promise.resolve(null) : fetchInsiderCached(stock.symbol, storage),
-          instrumentIsETF ? Promise.resolve(null) : (typeof quantEngine.fetchSECCashFlow === 'function' ? quantEngine.fetchSECCashFlow(stock.symbol) : Promise.resolve(null)),
           instrumentIsETF ? Promise.resolve(null) : fetchSECStockBasedComp(stock.symbol),
           instrumentIsETF ? Promise.resolve(null) : fetchRecent8K(stock.symbol, instrumentIsADR),
-          instrumentIsETF ? Promise.resolve(null) : fetchFilingSentiment(stock.symbol),
         ]);
 
         if (!instrumentIsETF && !fundamentals) {
@@ -1590,15 +1554,10 @@ async function updateMarketData() {
           fundamentals.sbcToMarketCap = parseFloat((sbcMillions / fundamentals.marketCapM).toFixed(4));
         }
 
-        const capexException       = secCapex?.capexException       ?? false;
-        const earningsQualityFlag  = secCapex?.earningsQualityFlag  ?? null;
-        const debtMaturityFlag     = secCapex?.debtMaturityFlag      ?? null;
-        if (capexException) logger.info(`  ⚠️  CAPEX EXCEPTION: FCF penalty forgiven.`);
-        if (earningsQualityFlag === 'risk') logger.warn(`  🚨 EARNINGS QUALITY RISK: positive GAAP income but negative OCF — ROIC suspect.`);
-
-        if (fundamentals) {
-          fundamentals._earningsQualityFlag = earningsQualityFlag;
-        }
+        // Capex exception, earnings-quality and debt-maturity flags need discrete quarters (Stage 3 facts). Until those exist
+        // they are MISSING and trigger nothing; the old quarterly reader that compared year-to-date figures has been removed.
+        const secCapex = null, capexException = false, earningsQualityFlag = null, debtMaturityFlag = null;
+        if (fundamentals) fundamentals._earningsQualityFlag = earningsQualityFlag;
 
         // TDZ FIX: maxDrawdown declared before calculateScore to avoid temporal dead zone crash.
         const maxDrawdown = technicals ? computeMaxDrawdown(technicals.historyAsc) : null;
@@ -1698,7 +1657,8 @@ async function updateMarketData() {
             rangeResult = rangeCheck({
               secCash, form4, form4Score,
               priceData, fundamentals, technicals, ratings, insiderData,
-              hasNews: intradayNewsScore !== null, capex: secCapex, sbcMillions,
+              hasNews: intradayNewsScore !== null,
+              capex: { capexException, earningsQualityFlag }, sbcMillions,   // the live rules have no quarterly input now
               scoreObj, earningsAdj: scoreObj.earnings_adj, marketRegime, scoringParams: SCORING_PARAMS,
             });
             rangeResult.sources = sources;
@@ -1733,7 +1693,6 @@ async function updateMarketData() {
           logger.info(`  📊 Fund(${scoreObj.fund.toFixed(1)}) Tech(${scoreObj.tech.toFixed(1)}) Analyst(${scoreObj.rating.toFixed(1)}) News(${scoreObj.news.toFixed(1)}) Insider(${scoreObj.insider.toFixed(1)}) → Total(${scoreObj.total.toFixed(1)})`);
           if (moatScore != null) logger.info(`  🏰 Moat: ${moatScore.toFixed(1)}/10 | RevGrowth3Y: ${(fundamentals?._raw?.revenueGrowth3YPct ?? 0).toFixed(1)}% | YoY: ${(revenueGrowthPct ?? 0).toFixed(1)}% | GrossMargin: ${(grossMarginPct ?? 0).toFixed(1)}% | MaxDD: ${maxDrawdown ?? '—'}%`);
         }
-        if (filingSentiment) logger.info(`  📄 Filing tone (${filingSentiment.form}): ${filingSentiment.score.toFixed(1)}/10 | pos:${(filingSentiment.positive*100).toFixed(2)}% neg:${(filingSentiment.negative*100).toFixed(2)}%`);
         if (sbcMillions != null) logger.info(`  💸 SBC: $${sbcMillions.toFixed(1)}M | as % mktcap: ${((fundamentals?.sbcToMarketCap ?? 0)*100).toFixed(2)}%`);
         if (recent8K) logger.info(`  📋 ${recent8K.item === '6-K' ? '6-K' : '8-K'}${recent8K.isAmendment ? '/A' : ''}: ${recent8K.icon} ${recent8K.label} (${recent8K.filedDate}, ${(recent8K.daysOld ?? 0).toFixed(0)}d old) — ${recent8K.hint}${recent8K.scoreAdj ? ` [adj ${recent8K.scoreAdj >= 0 ? '+' : ''}${recent8K.scoreAdj}]` : ''}`);
 
@@ -1743,6 +1702,7 @@ async function updateMarketData() {
         let springSignal = false, springDays = 0, addSignal = false;
         let w1 = false, w2 = false, w3 = false, w4 = false;
         let sharpDrop = false, scoreDelta = 0;
+        let cascadeState = null;
 
         if (technicals && spyTechnicals) {
           const betaInfo = quantEngine.calculateBetaDetailed(technicals.historyAsc, spyTechnicals.historyAsc);   // date-aligned
@@ -1757,14 +1717,15 @@ async function updateMarketData() {
             .select('fund_score, date')
             .eq('symbol', stock.symbol)
             .order('date', { ascending: false })
-            .limit(252);
+            .limit(PARAMS.cascade.w4Days);
 
           if (supError) logger.warn(`Supabase history fetch failed: ${supError.message}`);
           // W5 FIX: explicit date sort — safer than relying on DB ordering + .reverse().
           const history252d = (supData || []).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
 
           // Same warning windows for every company, from params.json. (An AI moat rating used to change them.)
-          const { w1Days: _w1Days, w2Days: _w2Days } = PARAMS.cascade;
+          const { w1Days: _w1Days, w2Days: _w2Days, w3Days: _w3Days, w4Days: _w4Days } = PARAMS.cascade;
+          cascadeState = cascadeStatus(history252d);
 
           regimeStatus = typeof quantEngine.evaluateFractalDecay === 'function'
             ? quantEngine.evaluateFractalDecay(history252d, noiseDecay, { w1: _w1Days, w2: _w2Days })
@@ -1773,8 +1734,8 @@ async function updateMarketData() {
           const _hasW = typeof quantEngine._w1Trigger === 'function';
           w1 = (_hasW && history252d.length >= _w1Days) ? quantEngine._w1Trigger(history252d.slice(-_w1Days)) : false;
           w2 = (_hasW && history252d.length >= _w2Days) ? quantEngine._w2Trigger(history252d.slice(-_w2Days)) : false;
-          w3 = (_hasW && history252d.length >= 63)      ? quantEngine._w3Trigger(history252d.slice(-63))      : false;
-          w4 = (_hasW && history252d.length >= 252)     ? quantEngine._w4Trigger(history252d)                 : false;
+          w3 = _hasW ? quantEngine._w3Trigger(history252d.slice(-_w3Days)) : false;
+          w4 = _hasW ? quantEngine._w4Trigger(history252d.slice(-_w4Days)) : false;
 
           const prevFundScore = history252d.length >= 1
             ? history252d[history252d.length - 1].fund_score
@@ -1814,7 +1775,7 @@ async function updateMarketData() {
             ? ((priceData?.price ?? 0) * (stock.quantity ?? 0)) / totalPortfolioValue
             : 0;
 
-          addSignal = quantEngine.evaluateAdd(history252d.slice(-63), excessReturn, technicals.rsi, currentWeight);
+          addSignal = quantEngine.evaluateAdd(history252d.slice(-PARAMS.add.qualityObservations), excessReturn, technicals.rsi, currentWeight);
           // F10 FIX: Spring signals serve a different purpose than ADD (bounce-recovery vs accumulation).
           // ADD should not silently overwrite SPRING_CANDIDATE or SPRING_CONFIRMED — spring days
           // counter would be lost and the spring-confirmation sequence would break.
@@ -1893,6 +1854,7 @@ async function updateMarketData() {
           spring_days:     springDays,
           w1_signal:       w1,
           w2_confirmed:    w2,
+          cascade_status:  cascadeState,   // which warning windows have enough history (UNAVAILABLE is not a clear)
           moat_score:          moatScore,
           fcf_yield:           fcfYield != null ? parseFloat(fcfYield.toFixed(4)) : null,
           ev_fcf:              fundamentals?.evFcf != null ? parseFloat(fundamentals.evFcf.toFixed(1)) : null,
@@ -1910,8 +1872,8 @@ async function updateMarketData() {
           gross_margin_pct:    grossMarginPct   != null ? parseFloat(grossMarginPct.toFixed(1))   : null,
           sbc_millions:        sbcMillions != null ? parseFloat(sbcMillions.toFixed(1)) : null,
           sbc_to_market_cap:   fundamentals?.sbcToMarketCap != null ? parseFloat((fundamentals.sbcToMarketCap * 100).toFixed(2)) : null,
-          filing_sentiment:    filingSentiment ? filingSentiment.score : null,
-          filing_form:         filingSentiment ? filingSentiment.form  : null,
+          filing_sentiment:    null,   // removed input: null clears the value left in Redis
+          filing_form:         null,
           event_8k:            recent8K ? recent8K.label      : null,
           event_8k_hint:       recent8K ? recent8K.hint       : null,
           event_8k_icon:       recent8K ? recent8K.icon       : null,

@@ -60,6 +60,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 //              17 UTC = 1PM ET (slot 2)
 //              20 UTC = 4:15PM ET (slot 3)
 function getRunSlot() {
+  // The workflow states which schedule started the run, so a late GitHub cron cannot file news under the wrong slot.
+  const given = Number(process.env.NEWS_SLOT);
+  if ([1, 2, 3].includes(given)) return given;
   const hourUTC = new Date().getUTCHours();
   if (hourUTC < 15)  return 1; // 9AM ET run
   if (hourUTC < 19)  return 2; // 1PM ET run

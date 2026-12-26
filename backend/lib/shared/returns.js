@@ -11,6 +11,9 @@ const clean = arr => (Array.isArray(arr) ? arr : []).filter(b => b && isNum(b.t)
 /** Simple daily returns on the dates BOTH series have, oldest -> newest. */
 function alignedReturns(stockBars, benchBars) {
   const bench = new Map(clean(benchBars).map(b => [dayKey(b.t), b.c]));
+  // The benchmark's own dates are the session calendar: a pair is a daily return only if the two dates are neighbours in it.
+  const session = new Map([...bench.keys()].sort().map((k, i) => [k, i]));
+  let gaps = 0;
   const seen = new Set(), common = [];
   for (const b of clean(stockBars)) {
     const k = dayKey(b.t);
@@ -21,11 +24,12 @@ function alignedReturns(stockBars, benchBars) {
   common.sort((a, b) => (a.k < b.k ? -1 : 1));
   const stock = [], benchR = [], dates = [];
   for (let i = 1; i < common.length; i++) {
+    if (session.get(common[i].k) !== session.get(common[i - 1].k) + 1) { gaps++; continue; }   // several sessions, not one day
     stock.push(common[i].s / common[i - 1].s - 1);
     benchR.push(common[i].m / common[i - 1].m - 1);
     dates.push(common[i].k);
   }
-  return { stock, bench: benchR, dates, commonSessions: common.length };
+  return { stock, bench: benchR, dates, commonSessions: common.length, ...(gaps ? { gaps } : {}) };
 }
 
 const mean = a => a.reduce((x, y) => x + y, 0) / a.length;
@@ -44,7 +48,8 @@ function calculateBetaDetailed(stockBars, benchBars, opts = {}) {
   const raw = cov / vm, flags = [];
   const beta = Math.max(PARAMS.beta.min, Math.min(PARAMS.beta.max, raw));
   if (beta !== raw) flags.push('BETA_CLAMPED');
-  return { beta, raw, n, window: win, state: 'OK', flags, from: r.dates[r.dates.length - n], to: r.dates[r.dates.length - 1] };
+  if (n < win) flags.push('LIMITED_SAMPLE');   // usable, but fewer returns than the full window
+  return { beta, raw, n, window: win, state: 'OK', flags, from: r.dates[r.dates.length - n], to: r.dates[r.dates.length - 1], ...(r.gaps ? { gaps: r.gaps } : {}) };
 }
 const calculateBeta = (s, b) => calculateBetaDetailed(s, b).beta;
 

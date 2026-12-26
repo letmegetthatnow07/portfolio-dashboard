@@ -1,0 +1,46 @@
+'use strict';
+/** Stage 2 (Layer 1) fixtures, worked out by hand. Each one fails on the code before this change. */
+const fs = require('fs'), path = require('path');
+const R = require('../lib/shared/returns');
+const quant = require('../lib/quant-engine');
+const { cascadeStatus } = require('../lib/cascade-status');
+const { PARAMS } = require('../lib/shared/params');
+let pass = 0, fail = 0;
+const t = (ok, name, x) => { ok ? pass++ : (fail++, console.log('FAIL', name, JSON.stringify(x) ?? '')); };
+const near = (a, b) => Math.abs(a - b) < 1e-12;
+const bar = (day, c) => ({ t: day * 86400000, c });
+
+// Returns: the stock has no bar for session 2, so 1 -> 3 is two days and must not count as one.
+const r = R.alignedReturns([bar(0, 100), bar(1, 110), bar(3, 121), bar(4, 133.1)], [0, 1, 2, 3, 4].map(d => bar(d, 100 + d)));
+t(r.stock.length === 2 && near(r.stock[0], 0.10) && near(r.stock[1], 0.10) && r.gaps === 1, 'a gap is rejected and counted', r);
+
+// Beta: stock moves exactly 1.5x the benchmark. 30 returns is usable but labelled limited.
+let m = 100, s = 100; const B = [bar(0, m)], S = [bar(0, s)];
+for (let i = 1; i <= 30; i++) { const x = i % 2 ? 0.01 : -0.01; m *= 1 + x; s *= 1 + 1.5 * x; B.push(bar(i, m)); S.push(bar(i, s)); }
+const b = R.calculateBetaDetailed(S, B);
+t(Math.abs(b.beta - 1.5) < 1e-9 && b.n === 30 && b.flags.includes('LIMITED_SAMPLE'), 'beta 1.5 on a limited sample', b);
+
+// ADD needs the full history of dated quality scores.
+const need = PARAMS.add.qualityObservations;
+const hist = n => Array.from({ length: n }, (_, i) => ({ date: `d${String(i).padStart(3, '0')}`, fund_score: i ? 7.5 : 6.5 }));
+t(quant.evaluateAdd(hist(2), 10, 50, 0.05) === false, 'two points never add');
+t(quant.evaluateAdd(hist(need - 1), 10, 50, 0.05) === false, 'one short never adds');
+t(quant.evaluateAdd(hist(need), 10, 50, 0.05) === true, 'full history can add');
+t(quant.evaluateAdd(Array.from({ length: need }, () => ({ date: 'same', fund_score: 7.5 })), 10, 50, 0.05) === false, 'repeated dates count once');
+
+// Warning windows say when they have not been tested.
+const c = cascadeStatus(hist(30));
+t(c.w1 === 'OK' && c.w2 === 'OK' && c.w3 === 'UNAVAILABLE' && c.w4 === 'UNAVAILABLE' && c.observations === 30, 'cascade availability', c);
+
+// Removed inputs stay removed.
+const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+const live = ['scripts/daily-update.js', 'scripts/earnings-event.js', 'lib/quant-engine.js'].map(read).join('\n');
+t(!/generativelanguage|GEMINI_API_KEY|filings-sentiment|filing_narrative_/.test(live), 'no AI or filing-tone calls');
+t(!/fetchSECCashFlow/.test(live), 'the year-to-date quarter reader is gone');
+t(!fs.existsSync(path.join(__dirname, '../scripts/filing-narrative.js')), 'filing-narrative is deleted');
+t(/event_type:\s+'RESULTS_RELEASED'/.test(read('scripts/earnings-event.js')), 'earnings rows carry the required event_type');
+const wf = read('../.github/workflows/daily-update.yml');
+t(!/\|\| true/.test(wf) && !/filing-narrative|GEMINI/.test(wf) && !/npm install/.test(wf), 'workflow hides no failure and runs no AI step');
+
+console.log(fail ? `FAILED ${fail} of ${pass + fail}` : `OK: ${pass} stage2 tests passed`);
+process.exit(fail ? 1 : 0);

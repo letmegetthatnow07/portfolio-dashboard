@@ -67,6 +67,7 @@
     "minExcess21d": 5.0,
     "maxRsi": 70,
     "maxWeight": 0.1,
+    "qualityObservations": 63,
     "note": "maxWeight is the stop-adding level for NEW money; position.stockCeilingByScore is the overweight warning shown in the dashboard. They answer different questions."
   },
   "position": {
@@ -171,7 +172,7 @@
       "minCoverage": 0
     }
   },
-  "cascade": {"w1Days": 7, "w2Days": 21},
+  "cascade": {"w1Days": 7, "w2Days": 21, "w3Days": 63, "w4Days": 252},
   "switches": {
     "exitRuleV2": false,
     "eightKRules": false,
