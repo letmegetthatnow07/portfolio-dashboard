@@ -22,3 +22,9 @@ docs/formulas/ (Stage 0): IND-CHECK v2, new MB-COVERAGE. backend/tests/golden/en
 
 ## Stage 1 still open
 Sector metric and 4 peers, persistence on new data only, ADR conversion, bear-case boundary, solver tests, single clock, share-change source, thesis rules, shock handling, profile cache.
+
+## Part 4 (no shared files)
+- One clock: screen() and the sector assessment take asOf; the nightly run passes one time to all.
+- switches.shockRules (OFF): an open shock on a holding blocks new buying. Not yet done: median-price inputs and carrying the sector price leg. Watchlist names carry no shock mark.
+- Second-provider industry labels are reused for 30 days (Redis industry_labels). Price-linked fields are never cached.
+- Share-change source (item 10) is in daily-update.js (Stage 2 file): the Finnhub field is still unconfirmed.

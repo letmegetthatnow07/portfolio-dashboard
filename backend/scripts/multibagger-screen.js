@@ -131,6 +131,8 @@ async function main() {
   const sectorFund = parse(await redis.get('sector_fundamentals')) || { data: {} };
   const sectorData = {};
   let spyBars = null, timingLeft = TIMING_MAX;
+  const RUN_AT = new Date().toISOString();                       // one clock for the whole run
+  const labels = parse(await redis.get('industry_labels')) || {};
 
   // Sector FUNDAMENTAL leg: median growth of representative constituents (weekly).
   // History gets one entry per refresh (>= 7 days apart by construction) and feeds the repeated-reading rule for BROKEN.
@@ -144,7 +146,7 @@ async function main() {
       await mb.sleep(1300);
     }
     const history = fc?.history || [...(sectorFund.data[etf]?.history || [])];   // a new own-excluded group keeps the group's past readings
-    const assessment = mb.assessSectorFundamentals(metrics, history, { cyclical: mb.isCyclicalKey(etf) });
+    const assessment = mb.assessSectorFundamentals(metrics, history, { cyclical: mb.isCyclicalKey(etf), asOf: RUN_AT });
     if (assessment && assessment.label !== 'UNKNOWN') {
       history.push({ asOf: new Date().toISOString(), medFwdEps: assessment.medFwdEps ?? null, medRevYoY: assessment.medRevYoY ?? null, rawBroken: !!assessment.rawBroken, sig: assessment.sig });
     }
@@ -188,11 +190,17 @@ async function main() {
   }
 
   async function runOne(symbol, stock, source, prev, held, filing, earnings, surprises) {
-    const inputs = await mb.fetchInputs(symbol, token, fmpKey);
+    const known = labels[symbol] && Date.parse(RUN_AT) - Date.parse(labels[symbol].asOf) < 30 * DAY ? labels[symbol] : null;
+    const inputs = await mb.fetchInputs(symbol, token, fmpKey, known);
+    const { fmpIndustry, fmpSector } = inputs.profile;
+    if (!known && (fmpIndustry || fmpSector)) {
+      labels[symbol] = { asOf: RUN_AT, fmpIndustry, fmpSector };
+      try { await redis.set('industry_labels', JSON.stringify(labels)); } catch (e) { console.warn(`  industry labels not saved: ${e.message}`); }
+    }
     if (mb.isEtfProfile(inputs.profile)) return { result: mb.screen({ symbol, profile: inputs.profile, isETF: true, source, held }) };   // consistent NOT_APPLICABLE in every store
     const sectorKey = mb.sectorKeyFor(stock?.industry, stock?.sector, inputs.profile.finnhubIndustry, inputs.profile.fmpIndustry, inputs.profile.fmpSector);
     await ensureSector(sectorKey);
-    const args = { symbol, ...inputs, stock, filing, earnings, sectorHealth: await sectorHealthFor(symbol, sectorKey), surprises, prev, source, held };
+    const args = { asOf: RUN_AT, symbol, ...inputs, stock, filing, earnings, sectorHealth: await sectorHealthFor(symbol, sectorKey), surprises, prev, source, held };
     let result = mb.screen(args);
     // A passing name with no stored price trend gets it from daily bars (same per-run cap as the timing overlay).
     if (result.status === 'PASS' && result.timing === 'UNVERIFIED' && timingLeft > 0) {

@@ -191,7 +191,8 @@ function assessSectorFundamentals(metrics, history = [], opts = {}) {
   const medEpsYoY = validEps >= 3 ? median(rows.map(r => r.epsReal)) : null;
   const medFwdEps = validFwd >= 3 ? median(rows.map(r => r.fwdEps)) : null;
   // revision trend: change in the forward expectation vs a snapshot >= 21 days old (same measure only)
-  const old = [...history].reverse().find(h => Date.now() - new Date(h.asOf).getTime() >= 21 * DAY_MS);
+  const clock = opts.asOf ? Date.parse(opts.asOf) : Date.now();
+  const old = [...history].reverse().find(h => clock - new Date(h.asOf).getTime() >= 21 * DAY_MS);
   const revision = old && medFwdEps != null && old.medFwdEps != null ? medFwdEps - old.medFwdEps : null;
   // a cyclical group can contract for a while without losing its long-term runway: it needs a deeper, corroborated contraction
   const cyc = !!opts.cyclical;
@@ -203,7 +204,7 @@ function assessSectorFundamentals(metrics, history = [], opts = {}) {
   // A sell-worthy break must hold on THREE readings built from DIFFERENT inputs (new filing or new estimate).
   // A rerun of unchanged figures keeps WEAK but cannot confirm. Stored readings may be at most 35 days apart.
   const sig = JSON.stringify(rows.map(r => [r.revYoY, r.epsReal, r.fwdEps == null ? null : Math.round(r.fwdEps * 100)]).map(String).sort());
-  const persistent = rawBroken && confirmedBreak([...history, { asOf: new Date().toISOString(), rawBroken, sig }]);
+  const persistent = rawBroken && confirmedBreak([...history, { asOf: new Date(clock).toISOString(), rawBroken, sig }]);
   const weak = !rawBroken && medRevYoY < 0.03 && (medFwdEps == null || medFwdEps < 0.04);
   const strong = !rawBroken && !weak && medRevYoY >= 0.08 &&
     ((medFwdEps != null && medFwdEps >= 0.08) || (medFwdEps == null && medEpsYoY != null && medEpsYoY >= 0.05));
@@ -407,15 +408,18 @@ async function fetchFmpProfileRatios(symbol, key, needRatios) {
   const out = { industry: prof?.industry || null, sector: prof?.sector || null, marketCapM: cap ? cap / 1e6 : null, pe: pos(ratios?.priceToEarningsRatioTTM ?? ratios?.peRatioTTM), ps: pos(ratios?.priceToSalesRatioTTM) };
   return (out.industry || out.sector || out.marketCapM || out.pe || out.ps) ? out : null;
 }
-async function fetchInputs(symbol, token, fmpKey = null) {
+async function fetchInputs(symbol, token, fmpKey = null, known = null) {
   const metric = await finnhub('/stock/metric', { symbol, metric: 'all' }, token);
   const profile = await finnhub('/stock/profile2', { symbol }, token).catch(() => ({}));
   const estimates = await fetchEstimates(symbol, fmpKey);
   const m = { ...(metric?.metric || {}) };
   const p = { ...(profile || {}) };
+  // Only the industry labels are reused. Nothing that moves with the price is ever cached.
+  if (known?.fmpIndustry) p.fmpIndustry = known.fmpIndustry;
+  if (known?.fmpSector) p.fmpSector = known.fmpSector;
   const needRatios = posNum(m, 'peTTM', 'peBasicExclExtraTTM', 'peExclExtraTTM') == null && posNum(m, 'psTTM') == null;
   const genericLabel = !p.finnhubIndustry || /^(technology|health ?care|financial services|industrials?|consumer|energy|materials|communications?)$/i.test(String(p.finnhubIndustry).trim());
-  if (fmpKey && (needRatios || genericLabel)) {
+  if (fmpKey && (needRatios || (genericLabel && !p.fmpIndustry && !p.fmpSector))) {
     const f = await fetchFmpProfileRatios(symbol, fmpKey, needRatios);
     if (f) {
       if (f.industry) p.fmpIndustry = f.industry;
@@ -554,8 +558,9 @@ function qualityGate(stock, exitMode) {
 
 // ── The screen ───────────────────────────────────────────────────────────────
 /** held: caller states whether the position is actually owned. Ownership is never inferred from prev.status. */
-function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null, earnings = null, surprises = null, sectorHealth = null, estimates = null, prev = null, isETF = false, source = 'watchlist', held = false, priceBars = null }) {
-  const now = new Date().toISOString();
+function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null, earnings = null, surprises = null, sectorHealth = null, estimates = null, prev = null, isETF = false, source = 'watchlist', held = false, priceBars = null, asOf = null, switches = SHARED.switches }) {
+  const clock = asOf ? Date.parse(asOf) : Date.now();          // one clock for every age and window in this verdict
+  const now = new Date(clock).toISOString();
   // The quality engine only scores PORTFOLIO stocks. A watchlist result must stay UNVERIFIED even if a record is passed in by mistake.
   if (source === 'watchlist') stock = null;
   const nm = profile.name || stock?.name || symbol;
@@ -674,7 +679,7 @@ function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null
   g0 = clamp(g0, -0.1, PARAMS.MAX_FORECAST_GROWTH);
 
   // Earnings context: how the last reports compared with analyst estimates. Revenue first, EPS second (reported numbers only).
-  const ctx = ec.assessEarningsContext({ surprises, event: earnings, highExpectations: ec.isHighExpectation({ forwardPE: fwdPE, hypergrowth: stock?.hypergrowth_mode, g0 }) });
+  const ctx = ec.assessEarningsContext({ surprises, event: earnings, highExpectations: ec.isHighExpectation({ forwardPE: fwdPE, hypergrowth: stock?.hypergrowth_mode, g0 }), now: clock });
 
   // 2-6. Valuation. A mature margin is only ever assumed for the ILLUSTRATIVE loss-maker scenario, which cannot pass.
   const matureMargin = clamp(netm > 0 ? netm : opm > 0 ? opm * 0.75 : gm ? gm * 0.25 : 0.10, 0.08, 0.25);
@@ -871,7 +876,7 @@ function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null
       const same = prev?.pending?.to === rawStatus && validDate(prev.pending.since) && Number.isFinite(prev.pending.runs) && prev.pending.runs >= 1;
       const since = same ? prev.pending.since : now;
       const runs = same ? Math.floor(prev.pending.runs) + 1 : 1;
-      const days = (Date.now() - new Date(since).getTime()) / DAY_MS;
+      const days = (clock - new Date(since).getTime()) / DAY_MS;
       const immediate = rawStatus === 'FAIL' && critical8K;
       if (immediate || (runs >= PARAMS.CONFIRM_RUNS && days >= PARAMS.CONFIRM_DAYS)) { status = rawStatus; verdict = rawVerdict; }
       else { status = prevStable; verdict = prev.verdict; pending = { to: rawStatus, since, runs, needDays: PARAMS.CONFIRM_DAYS }; }
@@ -883,17 +888,21 @@ function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null
   const pricing = (pricedInRatio != null && pricedInRatio > 1) || reqG0 == null ? 'PRICED_IN' : foreignCurrency ? 'CURRENCY_UNVERIFIED' : timing !== 'OK' ? timing : 'OK';
   const thesisState = thesisBroken ? 'BROKEN' : (rawVerdict === 'NOT_MULTIBAGGER' || unproven ? 'UNPROVEN' : 'INTACT');
 
+  // A shock recorded by the daily engine: no new buying while it is open. It never removes a pass or sells.
+  const shock = switches.shockRules && stock?.shock?.active ? stock.shock : null;
+  if (shock) flag('SHOCK', 'amber', `A ${String(shock.type || 'market').toLowerCase()} shock that began ${shock.startDate || 'recently'} is still open. No new buying until it closes.`);
+
   // portfolioAction depends on ownership. "Add" needs a passed quality gate AND a fully confirmed sector.
   const oldCaution = !!stock && (['WATCH', 'IDIOSYNCRATIC_DECAY'].includes(qualitySignalOf(stock)) || stock.regime === 'IDIOSYNCRATIC_DECAY' || gate.state === 'FAIL');
   let action;
   if (held) {
     if (thesisBroken && status === 'FAIL') action = 'REVIEW_EXIT';
     else if (thesisBroken) action = 'THESIS_AT_RISK';
-    else if (status === 'PASS' && rawStatus === 'PASS' && gate.state === 'PASS' && sectorFull && leverageOkNew && pricing === 'OK' && !oldCaution && !ctx.blockAdds) action = 'HOLD_AND_ADD';
+    else if (status === 'PASS' && rawStatus === 'PASS' && gate.state === 'PASS' && sectorFull && leverageOkNew && pricing === 'OK' && !oldCaution && !ctx.blockAdds && !shock) action = 'HOLD_AND_ADD';
     else if (status === 'PASS' || rawVerdict === 'WAIT_FOR_PRICE') action = 'HOLD_DONT_ADD';
     else action = 'HOLD_WATCH';
   } else {
-    if (status === 'PASS' && rawStatus === 'PASS' && gate.state === 'PASS' && sectorFull && leverageOkNew && !oldCaution) action = pricing === 'OK' && !ctx.blockAdds ? 'CANDIDATE_READY' : 'CANDIDATE_WAIT';
+    if (status === 'PASS' && rawStatus === 'PASS' && gate.state === 'PASS' && sectorFull && leverageOkNew && !oldCaution) action = pricing === 'OK' && !ctx.blockAdds && !shock ? 'CANDIDATE_READY' : 'CANDIDATE_WAIT';
     else if (status === 'PASS') action = 'CANDIDATE_PROVISIONAL';
     else action = 'NOT_QUALIFIED';
   }
