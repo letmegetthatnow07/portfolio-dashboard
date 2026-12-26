@@ -146,9 +146,9 @@ async function main() {
     const history = fc?.history || [...(sectorFund.data[etf]?.history || [])];   // a new own-excluded group keeps the group's past readings
     const assessment = mb.assessSectorFundamentals(metrics, history, { cyclical: mb.isCyclicalKey(etf) });
     if (assessment && assessment.label !== 'UNKNOWN') {
-      history.push({ asOf: new Date().toISOString(), medFwdEps: assessment.medFwdEps ?? null, medRevYoY: assessment.medRevYoY ?? null, rawBroken: !!assessment.rawBroken });
+      history.push({ asOf: new Date().toISOString(), medFwdEps: assessment.medFwdEps ?? null, medRevYoY: assessment.medRevYoY ?? null, rawBroken: !!assessment.rawBroken, sig: assessment.sig });
     }
-    sectorFund.data[cacheKey] = { asOf: new Date().toISOString(), group, assessment, history: history.slice(-12) };
+    sectorFund.data[cacheKey] = { asOf: new Date().toISOString(), group, assessment, history: history.slice(-30) };
     return assessment;
   }
   // Sector PRICE leg (daily) + fundamentals leg (weekly) -> one cached entry per ETF.
