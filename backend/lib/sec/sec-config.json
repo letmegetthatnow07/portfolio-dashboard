@@ -50,6 +50,11 @@
   "hypothetical": "\\b(if|could|may|might|would)\\b",
   "maxSentencesPerRule": 3,
   "maxSentenceChars": 600,
+  "riskSections": {
+    "10-K": { "start": "item\\s*1a\\b", "stop": "\\n\\s*item\\s*(1b|1c|2)\\b" },
+    "20-F": { "start": "\\bd\\.\\s*risk\\s+factors\\b", "stop": "\\n\\s*item\\s*4\\b" }
+  },
+  "trialFundTries": 10,
   "riskParagraphMinChars": 200,
   "maxRiskParagraphs": 10
 }

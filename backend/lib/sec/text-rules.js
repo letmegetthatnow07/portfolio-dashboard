@@ -28,12 +28,13 @@ function textFlags(text, config) {
   return out;
 }
 
-/** The risk-factor section of an annual report: the longest "Item 1A ... Item 1B/2" stretch (skips the contents page). */
-function riskParagraphs(text, config) {
-  const starts = [...text.matchAll(/item\s*1a\b/gi)].map(m => m.index);
+/** The risk-factor section of an annual report: the longest start-to-stop stretch (which skips the contents page). */
+function riskParagraphs(text, config, form) {
+  const section = config.riskSections[form];
+  if (!section) return [];
   let best = '';
-  for (const from of starts) {
-    const rest = text.slice(from + 7), stop = rest.search(/\n\s*item\s*(1b|1c|2)\b/i);
+  for (const match of text.matchAll(new RegExp(section.start, 'gi'))) {
+    const rest = text.slice(match.index + match[0].length), stop = rest.search(new RegExp(section.stop, 'i'));
     if (stop > best.length) best = rest.slice(0, stop);
   }
   return best.split('\n').map(p => p.trim()).filter(p => p.length >= config.riskParagraphMinChars);

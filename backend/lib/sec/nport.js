@@ -5,6 +5,8 @@ const one = (xml, name) => (xml.match(new RegExp(`<${name}>\\s*([^<]*?)\\s*</${n
 function holdingRows({ xml, symbol, filing }) {
   const asOf = one(xml, 'repPdDate');
   if (!asOf) throw new Error('N-PORT without a report date');
+  // A trust files one report per fund: refuse a report that is for a different one.
+  if (filing.seriesId && one(xml, 'seriesId') !== filing.seriesId) throw new Error('N-PORT is for a different fund series');
   const byName = new Map();
   for (const block of xml.match(/<invstOrSec>[\s\S]*?<\/invstOrSec>/g) || []) {
     const cusip = one(block, 'cusip');

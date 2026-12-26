@@ -1,9 +1,10 @@
 'use strict';
 /** The whole ingest against a made-up SEC. No network, no database. */
-const { run, memoryStore, trialSymbol } = require('../scripts/ingest-sec');
+const { run, memoryStore, trialSymbol, trialFund } = require('../scripts/ingest-sec');
 const { insiderRows, currentInsiderRows } = require('../lib/sec/insiders');
 const { holdingRows } = require('../lib/sec/nport');
-const { textFlags, htmlToText, changedParagraphs } = require('../lib/sec/text-rules');
+const { fundList, seriesFilings } = require('../lib/sec/funds');
+const { textFlags, htmlToText, changedParagraphs, riskParagraphs } = require('../lib/sec/text-rules');
 const config = require('../lib/sec/sec-config.json');
 let pass = 0, fail = 0;
 const t = (ok, name, x) => { ok ? pass++ : (fail++, console.log('FAIL', name, JSON.stringify(x) ?? '')); };
@@ -69,6 +70,28 @@ const size = s => Object.fromEntries(Object.entries(s.tables).map(([k, v]) => [k
   const list = async () => ({ AAAA: '1', BBBB: '2' });
   t(await trialSymbol('', list) === 'AAAA' && await trialSymbol(' bbbb ', list) === 'BBBB', 'trial company: yours if set, else the first in the SEC list');
   t(store.tables.financial_facts.some(r => r.concept === 'q:ocf' && r.reason.includes('(25 minus 10)')), 'a subtracted quarter shows its two inputs');
+
+  const funds = fundList({ fields: ['cik', 'seriesId', 'classId', 'symbol'], data: [[36405, 'S1', 'C1', 'ffff'], [1, 'S2', 'C2', '']] });
+  t(funds.length === 1 && funds[0].cik === '0000036405' && funds[0].symbol === 'FFFF', 'fund list read by field name', funds);
+  const atom = '<feed><entry><content><accession-number>0000036405-26-000001</accession-number><filing-date>2026-11-28</filing-date><filing-type>NPORT-P</filing-type></content></entry></feed>';
+  t(seriesFilings(atom, funds[0])[0].url.endsWith('/36405/000003640526000001/primary_doc.xml'), 'series feed gives the report address');
+  t(seriesFilings('<html>no such series</html>', funds[0]).length === 0, 'an unknown series gives nothing');
+  let series = 'S1';
+  const fundGet = async url => ({ data: url.includes('browse-edgar') ? atom : `<seriesId>${series}</seriesId><repPdDate>2026-09-30</repPdDate><invstOrSec><name>Co</name><pctVal>2</pctVal></invstOrSec>` });
+  const fundStore = memoryStore();
+  const goFund = () => run({ symbols: ['FFFF'], store: fundStore, get: fundGet, cikOf: async () => null, seriesOf: async () => funds[0], clock, record: false });
+  console.log = () => {};
+  await goFund(); await goFund();
+  const trialOk = await trialFund(fundGet, async () => funds);
+  series = 'OTHER';
+  const wrong = await run({ symbols: ['FFFF'], store: memoryStore(), get: fundGet, cikOf: async () => null, seriesOf: async () => funds[0], clock, record: false });
+  console.log = quiet;
+  t(fundStore.tables.etf_holdings.length === 1 && fundStore.tables.source_documents.length === 1, 'fund holdings stored once', size(fundStore));
+  t(trialOk === true, 'fund trial passes on a readable report');
+  t(wrong.failed === 1, 'a report for another fund is refused', wrong);
+
+  const long = 'Our supplier is a single company and losing it would stop production. '.repeat(4);
+  t(riskParagraphs(`Item 3\nD. Risk Factors\n${long}\nItem 4 Information`, config, '20-F').length === 1, 'foreign annual report risk section');
 
   console.log(fail ? `FAILED ${fail}` : `OK: ${pass} sec-ingest tests passed`);
   process.exit(fail ? 1 : 0);

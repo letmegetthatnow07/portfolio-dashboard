@@ -14,6 +14,7 @@ const { factRows } = require('../lib/sec/facts');
 const { textFlags, htmlToText, riskParagraphs, changedParagraphs } = require('../lib/sec/text-rules');
 const { insiderRows } = require('../lib/sec/insiders');
 const { holdingRows } = require('../lib/sec/nport');
+const { loadFunds, listSeriesFilings } = require('../lib/sec/funds');
 
 const DAY = 86400000;
 const dayBefore = (now, days) => new Date(now - days * DAY).toISOString().slice(0, 10);
@@ -75,9 +76,10 @@ async function ingestCompany({ symbol, cik, store, get, now, outOfTime }) {
     const body = await text(f.url);
     const payload = { accession: f.accession, form: f.form, url: f.url, state: 'UNVERIFIED', flags: textFlags(body, config),
       items: f.items.filter(i => config.eightKItems.includes(i)), changedRiskParagraphs: null };
-    if (baseForm(f.form) === '10-K') {
-      const before = filings.find(p => baseForm(p.form) === '10-K' && p.filed < f.filed);
-      if (before) payload.changedRiskParagraphs = changedParagraphs(riskParagraphs(body, config), riskParagraphs(await text(before.url), config), config);
+    const annual = baseForm(f.form);
+    if (config.riskSections[annual]) {
+      const before = filings.find(p => baseForm(p.form) === annual && p.filed < f.filed);
+      if (before) payload.changedRiskParagraphs = changedParagraphs(riskParagraphs(body, config, annual), riskParagraphs(await text(before.url), config, annual), config);
     }
     await write(store, 'analytics_snapshots', [{ kind: 'filing_flags', symbol, as_of: f.accepted, payload }], 'kind,symbol,as_of');
   };
@@ -120,6 +122,26 @@ async function ingestCompany({ symbol, cik, store, get, now, outOfTime }) {
   return { counts, complete, insidersComplete };
 }
 
+/** A fund inside a trust: only its newest holdings report. */
+async function ingestFund({ symbol, fund, store, get, now }) {
+  const report = (await listSeriesFilings(fund, get))[0];
+  const counts = { fundRows: 0, filings: 0 };
+  if (!report) return { counts, found: false };
+  const seen = await readStored(store, 'source_documents', { symbol, source: 'sec' });
+  if (!seen.some(d => d.accession === report.accession)) {
+    const rows = holdingRows({ xml: String((await get(report.url, { timeout: 60000, responseType: 'text' })).data), symbol, filing: report });
+    await write(store, 'etf_holdings', rows, 'etf_symbol,as_of,name');
+    await write(store, 'source_documents', [{
+      symbol, cik: fund.cik, source: 'sec', doc_type: report.form, accession: report.accession, url: report.url,
+      public_at: report.accepted, retrieved_at: new Date(now).toISOString(), hash: `sec|${symbol}|${report.accession}`,
+    }], 'hash');
+    Object.assign(counts, { fundRows: rows.length, filings: 1 });
+  }
+  return { counts, found: true };
+}
+
+const fundOf = async symbol => (await loadFunds(secGet)).find(f => f.symbol === symbol) || null;
+
 /** Records, per company, whether the stored history is whole. Readers must not score a partial insider history. */
 async function saveStatus(store, symbol, payload, now) {
   const rows = await readStored(store, 'analytics_snapshots', { kind: 'sec_ingest_status', symbol });
@@ -128,7 +150,7 @@ async function saveStatus(store, symbol, payload, now) {
   await write(store, 'analytics_snapshots', [{ kind: 'sec_ingest_status', symbol, as_of: new Date(now).toISOString(), payload }], 'kind,symbol,as_of');
 }
 
-async function run({ symbols, store, get = secGet, cikOf = getCik, clock = Date.now, record = true }) {
+async function run({ symbols, store, get = secGet, cikOf = getCik, seriesOf = fundOf, clock = Date.now, record = true }) {
   const started = clock();
   const outOfTime = () => clock() - started > config.maxRunMinutes * 60000;
   const job = record ? await store.startRun('sec-ingest') : null;
@@ -138,7 +160,13 @@ async function run({ symbols, store, get = secGet, cikOf = getCik, clock = Date.
     if (outOfTime()) { totals.queued++; continue; }
     try {
       const cik = await cikOf(symbol);
-      if (!cik) { totals.notAtSec++; await saveStatus(store, symbol, { state: 'MISSING', insidersComplete: false }, clock()); continue; }
+      if (!cik) {
+        const fund = await seriesOf(symbol);
+        const r = fund && await ingestFund({ symbol, fund, store, get, now: clock() });
+        if (r?.found) { totals.done++; await saveStatus(store, symbol, { state: 'OK', insidersComplete: false, kind: 'fund' }, clock()); console.log(`  ${label}: ${JSON.stringify(r.counts)}`); }
+        else { totals.notAtSec++; await saveStatus(store, symbol, { state: 'MISSING', insidersComplete: false }, clock()); }
+        continue;
+      }
       const r = await ingestCompany({ symbol, cik, store, get, now: clock(), outOfTime });
       await saveStatus(store, symbol, { state: r.complete ? 'OK' : 'INSUFFICIENT_HISTORY', insidersComplete: r.insidersComplete }, clock());
       totals[r.complete ? 'done' : 'partial']++;
@@ -202,6 +230,19 @@ async function trialSymbol(asked, load = loadMap) {
   return symbol;
 }
 
+/** Trial of the fund path: walk the SEC's fund list until one has a holdings report. */
+async function trialFund(get = secGet, load = loadFunds) {
+  const store = memoryStore();
+  for (const fund of (await load(get)).slice(0, config.trialFundTries)) {
+    const r = await ingestFund({ symbol: fund.symbol, fund, store, get, now: Date.now() });
+    if (!r.found) continue;
+    console.log(`\nFund trial (${fund.symbol}): ${r.counts.fundRows} holdings read.`);
+    return r.counts.fundRows > 0;
+  }
+  console.log(`\nFund trial FAILED: no holdings report among the first ${config.trialFundTries} funds`);
+  return false;
+}
+
 async function main() {
   if (PARAMS.switches.systemHalt) return console.log('systemHalt is on: nothing fetched.');
   const dry = process.env.DRY_RUN === 'true';
@@ -212,7 +253,8 @@ async function main() {
     const totals = await run({ symbols: [symbol], store, record: false });
     printSample(store);
     console.log(`\nTrial only: nothing was written. Rows that would be saved: ${Object.entries(store.tables).map(([t, r]) => `${t} ${r.length}`).join(', ')}`);
-    if (totals.failed || totals.notAtSec) process.exitCode = 1;
+    const fundOk = await trialFund();
+    if (totals.failed || totals.notAtSec || !fundOk) process.exitCode = 1;
     return;
   }
   const totals = await run({ symbols: await trackedSymbols(), store: createStore() });
@@ -221,4 +263,4 @@ async function main() {
 
 if (require.main === module) main().catch(e => { console.error(`SEC ingest stopped: ${safe(e)}`); process.exit(1); });
 
-module.exports = { run, ingestCompany, memoryStore, trialSymbol };
+module.exports = { run, ingestCompany, memoryStore, trialSymbol, trialFund };
