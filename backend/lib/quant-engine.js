@@ -56,11 +56,11 @@ class QuantEngine {
     if (!arr7 || arr7.length < 3) return false; // need at least 3 points to evaluate slope
     const len    = arr7.length;
     // For any window size: compare last 3 vs first 3 (or fewer if window < 6)
-    const recentCount = Math.min(3, Math.floor(len / 2));
+    const recentCount = Math.min(PARAMS.cascade.w1SamplePoints, Math.floor(len / 2));
     const olderCount  = recentCount;
     const recent = arr7.slice(-recentCount).reduce((s, d) => s + d.fund_score, 0) / recentCount;
     const older  = arr7.slice(0, olderCount).reduce((s, d) => s + d.fund_score, 0) / olderCount;
-    return (recent - older) < -0.5; // declining 0.5+ points = bearish
+    return (recent - older) < -PARAMS.cascade.w1DeclinePoints;
   }
 
   // W2: ≥ 2 of 3 equal-size blocks within the provided window triggered W1.
@@ -72,21 +72,21 @@ class QuantEngine {
     const b1 = this._w1Trigger(arr21.slice(0,           blockSize));
     const b2 = this._w1Trigger(arr21.slice(blockSize,   blockSize * 2));
     const b3 = this._w1Trigger(arr21.slice(blockSize * 2));
-    return [b1, b2, b3].filter(Boolean).length >= 2;
+    return [b1, b2, b3].filter(Boolean).length >= PARAMS.cascade.w2BlocksNeeded;
   }
 
   // W3: ≥ 2 of 3 equal blocks of the w3 window triggered W2. UNAVAILABLE (false) until the window is complete.
   _w3Trigger(arr) {
     const len = PARAMS.cascade.w3Days, block = len / 3;
     if (!arr || arr.length < len) return false;
-    return [0, 1, 2].filter(i => this._w2Trigger(arr.slice(i * block, (i + 1) * block))).length >= 2;
+    return [0, 1, 2].filter(i => this._w2Trigger(arr.slice(i * block, (i + 1) * block))).length >= PARAMS.cascade.w3BlocksNeeded;
   }
 
   // W4: ≥ 3 of 4 equal blocks of the w4 window triggered W3
   _w4Trigger(arr) {
     const len = PARAMS.cascade.w4Days, block = len / 4;
     if (!arr || arr.length < len) return false;
-    return [0, 1, 2, 3].filter(i => this._w3Trigger(arr.slice(i * block, (i + 1) * block))).length >= 3;
+    return [0, 1, 2, 3].filter(i => this._w3Trigger(arr.slice(i * block, (i + 1) * block))).length >= PARAMS.cascade.w4BlocksNeeded;
   }
 
   evaluateFractalDecay(history252d, regime, moatWindows = {}) {

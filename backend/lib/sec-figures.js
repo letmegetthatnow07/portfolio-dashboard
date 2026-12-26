@@ -1,0 +1,85 @@
+'use strict';
+/**
+ * Cash-flow figures and warning flags from the filed quarters in financial_facts ('q:' flows, 'b:' balances).
+ * Read only, through the store. No row, a disputed row or a quarantined row means missing, never zero.
+ */
+const { PARAMS } = require('./shared/params');
+
+const DAY = 86400000;
+const gap = (a, b) => (Date.parse(b) - Date.parse(a)) / DAY;
+
+/** Newest publication per period end for one concept and unit -> Map(end -> value). A disputed period is left out. */
+function series(rows, concept, unit) {
+  const latest = new Map();
+  for (const r of rows) {
+    if (r.concept !== concept || r.unit !== unit || !r.period_end) continue;
+    const have = latest.get(r.period_end), t = Date.parse(r.public_at), v = Number(r.value);
+    const bad = r.state !== 'OK' || r.value === null || !Number.isFinite(v);
+    if (!have || t > have.t) latest.set(r.period_end, { t, v, bad });
+    else if (t === have.t && (bad || v !== have.v)) have.bad = true;
+  }
+  return new Map([...latest].filter(([, x]) => !x.bad).map(([end, x]) => [end, x.v]));
+}
+
+function trailingYear(flows, end) {
+  const [min, max] = PARAMS.layer1.SEC_FIGURES.quarterGapDays;
+  const ends = [...flows.ocf.keys()].filter(e => e <= end).sort().slice(-4);
+  if (ends.length < 4 || ends.some((e, i) => i && !(gap(ends[i - 1], e) >= min && gap(ends[i - 1], e) <= max))) return { state: 'MISSING', reason: 'four consecutive quarters are not stored' };
+  if (ends.some(e => !flows.capex.has(e) || !flows.revenue.has(e))) return { state: 'MISSING', reason: 'capex or revenue is missing for a quarter' };
+  const add = m => ends.reduce((s, e) => s + m.get(e), 0);
+  const ocf = add(flows.ocf), capex = add(flows.capex), revenue = add(flows.revenue);
+  if (!(revenue > 0) || capex < 0) return { state: 'MISSING', reason: 'revenue or capex has an unexpected sign' };
+  return { state: 'OK', ocf, capex, fcf: ocf - capex, revenue, periodEnd: end };
+}
+
+function none(reason) {
+  return { state: 'MISSING', reason, quarterEnd: null, unit: null, ocf: null, capex: null, netIncome: null,
+    capexException: false, earningsQualityFlag: null, debtMaturityFlag: null, ttm: { state: 'MISSING', reason } };
+}
+
+/** rows: financial_facts rows already limited to what was public by asOf. */
+function figures(rows, asOf) {
+  const P = PARAMS.layer1.SEC_FIGURES;
+  const newest = rows.filter(r => r.concept === 'q:ocf' && r.period_end).sort((a, b) => a.period_end.localeCompare(b.period_end) || Date.parse(a.public_at) - Date.parse(b.public_at)).pop();
+  if (!newest) return none('no filed quarters stored');
+  const unit = newest.unit;
+  const flows = Object.fromEntries(['ocf', 'capex', 'revenue', 'netIncome'].map(n => [n, series(rows, `q:${n}`, unit)]));
+  const end = [...flows.ocf.keys()].sort().pop();
+  if (!end) return none('the filed quarters are disputed');
+  if (gap(end, asOf) > P.maxAgeDays) return none(`latest filed quarter ${end} is too old`);
+
+  const ocf = flows.ocf.get(end), capex = flows.capex.get(end) ?? null, netIncome = flows.netIncome.get(end) ?? null;
+  // same quarter a year earlier, found by date
+  const prior = [...flows.capex.keys()].find(e => Math.abs(gap(e, end) - 365) <= P.priorYearToleranceDays);
+  const before = prior ? flows.capex.get(prior) : null;
+  const capexException = capex != null && before > 0 && ocf > 0 && (capex - before) / before > P.capexExceptionGrowth;
+
+  let earningsQualityFlag = null;
+  if (netIncome > 0) earningsQualityFlag = ocf < 0 ? 'risk' : ocf > netIncome * P.strongCashMultiple ? 'strong' : null;
+
+  // both balances from the same date; unknown stays unknown
+  const near = series(rows, 'b:debtCurrent', unit), far = series(rows, 'b:debtNoncurrent', unit);
+  const at = [...near.keys()].filter(e => far.has(e)).sort().pop();
+  let debtMaturityFlag = null;
+  if (at && gap(at, asOf) <= P.maxAgeDays && near.get(at) + far.get(at) > 0) {
+    const share = near.get(at) / (near.get(at) + far.get(at));
+    debtMaturityFlag = share > P.maturityWallShare ? 'wall' : share > P.maturityWatchShare ? 'watch' : null;
+  }
+
+  // the provider's market value is in dollars, so a trailing year in another currency cannot be compared with it
+  const ttm = unit === 'USD' ? trailingYear(flows, end) : { state: 'MISSING', reason: `filed in ${unit}, not USD` };
+  return { state: 'OK', reason: null, quarterEnd: end, unit, ocf, capex, netIncome, capexException, earningsQualityFlag, debtMaturityFlag, ttm };
+}
+
+async function readSecFigures(store, symbol, asOf) {
+  const [facts, held] = await Promise.all([
+    store.query('financial_facts', { eq: { symbol }, lte: { public_at: asOf } }),
+    store.query('data_quarantine', { eq: { table_name: 'financial_facts' } }),
+  ]);
+  if (facts.state !== 'OK') return none(facts.reason || 'no filed quarters stored');
+  if (held.state === 'FAILED') return none('the quarantine list could not be read');
+  const bad = new Set((held.data || []).filter(r => !r.released_at).map(r => r.record_ref));
+  return figures(facts.data.filter(r => !bad.has(r.hash)), asOf);
+}
+
+module.exports = { figures, readSecFigures };

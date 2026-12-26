@@ -11,7 +11,7 @@
  *     The press release is not read or interpreted: scores use filed or reported numbers only.
  */
 
-const axios  = require('axios');
+const axios  = require('../lib/quota-http').wrap(require('axios'));   // counted against provider limits when switches.providerQuota is on
 const path   = require('path');
 require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
 

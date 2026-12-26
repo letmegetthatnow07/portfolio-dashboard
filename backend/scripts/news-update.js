@@ -25,7 +25,7 @@
 const path = require('path');
 require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
 
-const axios        = require('axios');
+const axios        = require('../lib/quota-http').wrap(require('axios'));   // counted against provider limits when switches.providerQuota is on
 const logger       = require('../lib/logger');
 const ci           = require('../lib/ci-report');
 const newsAnalyzer = require('../lib/advancedNewsAnalyzer');

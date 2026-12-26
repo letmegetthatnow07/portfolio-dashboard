@@ -24,7 +24,10 @@ function inputGate({ isETF, fundamentals, scoreObj, marketRegime = 'NORMAL' }) {
   if (scoreObj._8kCriticalOverride) return { definitive: true, reasons: [], coverage: scoreObj.coverage, lo: 0, hi: 0 };
   const reasons = isETF ? [] : requiredMissing(fundamentals).map(x => `missing ${x}`);
   const open = Object.entries(scoreObj.weights).filter(([k]) => scoreObj.missing.includes(k)).reduce((s, [, w]) => s + w, 0);
-  const lo = Math.max(0, scoreObj.total - 5 * open), hi = Math.min(10, scoreObj.total + 5 * open);
+  // unknown cash conversion was filled with a middle value inside the moat part: the verdict must not depend on it
+  const L = PARAMS.layer1;
+  const conversion = !isETF && fundamentals?.fcfConversionKnown === false ? 10 * (scoreObj.weights.fund || 0) * L.MOAT_BLEND * L.MOAT.weights.conversion : 0;
+  const lo = Math.max(0, scoreObj.total - 5 * open - conversion), hi = Math.min(10, scoreObj.total + 5 * open + conversion);
   if (!(scoreObj.coverage >= PARAMS.gates.definitive.minCoverage)) reasons.push(`only ${Math.round(100 * scoreObj.coverage)}% of inputs present`);
   if (scoreBand(lo, marketRegime) !== scoreBand(hi, marketRegime)) reasons.push('verdict depends on a missing input');
   return { definitive: reasons.length === 0, reasons, coverage: scoreObj.coverage, lo: +lo.toFixed(2), hi: +hi.toFixed(2) };

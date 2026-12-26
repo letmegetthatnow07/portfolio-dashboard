@@ -34,8 +34,31 @@ src/shared/params.json (add.qualityObservations, cascade.w3Days, cascade.w4Days)
 - price_history (split-adjusted closes), predictions (on each verdict change) and job_runs are written. A failed write marks the run INCOMPLETE in the run report; it does not hold back the signal.
 - Insider, news and moat numbers are in params.layer1. 60,000 complete-data cases gave identical scores before and after.
 
-## Still open
-provider.js routing; exitRuleV2 (needs filed quarterly facts); analyst-revision, insider title-weight and FCF-yield display numbers still in code; FCF conversion 0.5 default; exactly-zero growth treated as absent; @formula tags and registry entries (left until integration, because docs/formulas is being edited elsewhere); shock thresholds not yet checked against the known past events.
+## Last additions
+- Growth: the 1-year and 5-year fallback field is gone; a real 0% 3-year growth is used as a value. While strictInputs is off, a company with no 3-year figure is still rated on 1-year growth and listed in the run summary.
+- Unknown cash conversion still uses 0.5 inside the number, but the gate requires the same verdict at any value.
+- Ratings, insider weights and windows, dilution, sharp-drop, tax-gate, 8-K and warning-window numbers are in params.json. 60,000 complete-data cases gave identical scores.
+- switches.providerQuota (OFF): Finnhub, FMP, Polygon and FRED calls of the daily, news and earnings jobs are counted by provider.js.
+- switches.exitRuleV2 (OFF): records one business score per filing (needs financial_facts from the filings stage) and flags two weak filings in a row. The 5-year backtest is not done.
+- shock-check.yml replays docs/handoff/shock-check-events.json, read-only.
+
+## Filed quarters (after the filings stage merged)
+- lib/sec-figures.js reads the q: and b: rows of financial_facts. cashflow.js is no longer called (not deleted).
+- Capex exception, earnings-quality and debt-maturity flags are live again from those rows; no rows means nothing fires. The quarters have not yet been sampled against filings by a person.
+- switches.secCashFlow uses the last four stored quarters (USD only).
+- Debt maturity is current debt over current plus non-current debt at the same date.
+- Not used yet: insider rows from filings (needs the insidersComplete check and the amendment rule), filing_flags.
+- golden/engines.json and formulas/registry.json were not changed. range-score.js (no stage owner) was.
+
+## Acceptance still needed before each switch goes on
+- strictInputs: read the held list from real runs.
+- shockRules: read the shock check table.
+- providerQuota: confirm reserve_calls works in the live database, and route multibagger-screen.js too, so the daily caps count every caller.
+- exitRuleV2: filings data, then the backtest.
+- eightKRules: review on a real 3.01 case or fixture.
+
+## Left for integration
+@formula tags and registry entries for the new rules; momentum and volatility display numbers in quant-engine.js.
 
 ## Found for Stage 9
 The dashboard compares momentum_label with STRONG_UP/UP/DOWN/STRONG_DOWN; the engine writes STRONG/POSITIVE/NEUTRAL/NEGATIVE/WEAK.

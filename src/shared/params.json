@@ -172,13 +172,14 @@
       "minCoverage": 0
     }
   },
-  "cascade": {"w1Days": 7, "w2Days": 21, "w3Days": 63, "w4Days": 252},
+  "cascade": {"w1Days": 7, "w2Days": 21, "w3Days": 63, "w4Days": 252, "w1SamplePoints": 3, "w1DeclinePoints": 0.5, "w2BlocksNeeded": 2, "w3BlocksNeeded": 2, "w4BlocksNeeded": 3},
+  "exitRule": {"dropPoints": 1.0, "priorFilings": 4, "confirmFilings": 2},
   "switches": {
     "exitRuleV2": false,
     "eightKRules": false,
     "sectorPriceTwoReadings": false,
     "shockRules": false,
-    "systemHalt": false, "secCashFlow": false, "strictInputs": false
+    "systemHalt": false, "secCashFlow": false, "strictInputs": false, "providerQuota": false
   },
   "correlation": {"mild": 0.3, "flag": 0.65, "high": 0.75, "extreme": 0.85},
   "peers": {"minPeers": 8, "note": "Fewest other companies with matched figures before a comparison is shown."},
@@ -257,6 +258,7 @@
     "EVENT_8K_LOOKBACK_DAYS": 60,
     "EVENT_8K_MIN_DECAY": 0.15,
     "INSIDER_MIN_BUY_USD": 50000,
+    "SEC_FIGURES": {"maxAgeDays": 200, "priorYearToleranceDays": 20, "quarterGapDays": [80, 105], "capexExceptionGrowth": 0.2, "strongCashMultiple": 1.5, "maturityWallShare": 0.3, "maturityWatchShare": 0.15},
     "FUND_WEIGHTS": {"standard": {"roic": 0.4, "fcf": 0.3, "debt": 0.2, "growth": 0.1}, "hypergrowth": {"growth": 0.55, "fcf": 0.15, "roic": 0.15, "debt": 0.15}},
     "MOAT_BLEND": 0.2,
     "REV_BLEND": {"yoy": 0.4, "cagr": 0.6},
@@ -268,7 +270,12 @@
     "ETF_EXPENSE_PENALTY": [[0.1, 0], [0.25, 0.2], [0.5, 0.5], [0.75, 0.8]],
     "ETF_EXPENSE_PENALTY_MAX": 1.2,
     "INDICATOR_SESSIONS": {"smaLong": 200, "smaShort": 50, "rsi": 14},
-    "INSIDER": {"clusterBonus": [[3, 1.5], [2, 0.5]], "buyOnlyScore": 9, "buyOverSell": [[3, 8], [2, 7], [1, 6]], "heavySellUsd": 500000, "heavySellScore": 2, "sellScore": 3, "netSellMultiple": 2, "netSellMultipleScore": 3, "netSellScore": 4, "neutralScore": 5},
+    "INSIDER": {"clusterBonus": [[3, 1.5], [2, 0.5]], "buyOnlyScore": 9, "buyOverSell": [[3, 8], [2, 7], [1, 6]], "lookbackMonths": 6, "clusterDays": 30, "titleWeights": {"chiefExecutiveOrFinance": 3, "operatingOrPresident": 2, "other": 1}, "plannedSaleWeight": 0.5, "heavySellUsd": 500000, "heavySellScore": 2, "sellScore": 3, "netSellMultiple": 2, "netSellMultipleScore": 3, "netSellScore": 4, "neutralScore": 5},
+    "RATINGS": {"bearishWeight": 0.5, "revisionScale": 10, "revisionCap": 2},
+    "DILUTION_PCT": {"heavyAbove": 5, "watchAbove": 3, "buybackBelow": -1},
+    "SHARP_DROP_POINTS": 1.0,
+    "TAX_GATE_GAIN_PCT": {"sell": 100, "trim": 200},
+    "EVENT_8K_SCORE": {"1.03": -5, "3.01": -5, "4.02": -3, "2.05": -2, "1.02": -2, "4.01": -1.5, "2.03": -1, "5.01": -1, "2.01": 1.5, "6-K-adverse": -2},
     "NEWS_FORMULA": {"sentimentScale": 4, "importanceDivisor": 10},
     "MOAT": {"weights": {"hurdle": 0.3, "grossMargin": 0.25, "growth": 0.25, "conversion": 0.2}, "grossMarginFloor": 0.3, "grossMarginStep": 0.05, "conversionScale": 6.67, "roicHurdle": 0.15, "roicRange": 0.1, "sbcHeavyPenalty": 2.5, "sbcWatchPenalty": 1.0, "yieldAdjustment": 1.0}
   }

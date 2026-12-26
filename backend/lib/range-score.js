@@ -62,8 +62,8 @@ function fundPart(f, { capex, sbcMillions }, P) {
   const cagrS = h3 ? known(growthS(cagr)) : UNKNOWN, yoyS = h1 ? known(growthS(yoy)) : UNKNOWN;
   let revGS = [0, 1].map(i => yoyS[i] * P.REV_BLEND.yoy + cagrS[i] * P.REV_BLEND.cagr);
   if (h3 && h1) {
-    let x = cagr !== 0 && yoy !== 0 ? revGS[0] : cagr !== 0 ? cagrS[0] : yoyS[0];
-    if (cagr !== 0 && yoy !== 0 && yoy > cagr * P.LOW_BASE.multiple && cagr < P.LOW_BASE.cagrBelow) x = Math.min(x, P.LOW_BASE.cap);
+    let x = revGS[0];
+    if (yoy > cagr * P.LOW_BASE.multiple && cagr < P.LOW_BASE.cagrBelow) x = Math.min(x, P.LOW_BASE.cap);
     revGS = known(x);
   }
 
@@ -108,7 +108,7 @@ function withSecCash(f, cash) {
   const margin = cash.fcf / cash.revenue, op = f.has?.opMarginValue;
   return {
     ...f, fcfMargin: margin, fcfMarginKnown: true,
-    fcfYield: cash.fcf > 0 && f.marketCapM > 0 ? cash.fcf / 1e6 / f.marketCapM : null,
+    fcfYield: f.marketCapM > 0 ? cash.fcf / 1e6 / f.marketCapM : null,
     fcfConversion: op > 0 ? Math.min(1.5, margin / op) : f.fcfConversion,
   };
 }

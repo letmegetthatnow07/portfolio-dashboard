@@ -36,7 +36,7 @@ t(c.w1 === 'OK' && c.w2 === 'OK' && c.w3 === 'UNAVAILABLE' && c.w4 === 'UNAVAILA
 const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 const live = ['scripts/daily-update.js', 'scripts/earnings-event.js', 'lib/quant-engine.js'].map(read).join('\n');
 t(!/generativelanguage|GEMINI_API_KEY|filings-sentiment|filing_narrative_/.test(live), 'no AI or filing-tone calls');
-t(!/fetchSECCashFlow/.test(live), 'the year-to-date quarter reader is gone');
+t(!/fetchSECCashFlow|fetchCashFlowTTM/.test(live), 'SEC cash flow comes from the stored quarters only');
 t(!fs.existsSync(path.join(__dirname, '../scripts/filing-narrative.js')), 'filing-narrative is deleted');
 t(/event_type:\s+'RESULTS_RELEASED'/.test(read('scripts/earnings-event.js')), 'earnings rows carry the required event_type');
 const wf = read('../.github/workflows/daily-update.yml');
