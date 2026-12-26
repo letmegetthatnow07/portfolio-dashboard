@@ -1,0 +1,67 @@
+# Daily engine (plan stage 2), built on main at be206d3
+
+## Changes
+- Removed the SEC quarterly reader that compared year-to-date figures as quarters. Capex exception, earnings-quality and debt-maturity flags are MISSING until Stage 3 supplies discrete quarters. (Removing the earnings-quality flag also removes its ROIC cap.)
+- Removed filing-narrative.js, the filing-tone call, and the AI press-release call. Earnings events now hold reported numbers only, and send event_type.
+- ADD needs params.add.qualityObservations (63) dated quality scores. Each warning window reports OK or UNAVAILABLE (cascade_status).
+- Daily returns only between neighbouring benchmark sessions; samples under 63 are flagged LIMITED_SAMPLE.
+- systemHalt stops the daily run. CSV header corrected, RunId appended. News slot comes from the schedule. Workflow uses npm ci and reports a failed CSV push.
+
+## Fixes after the first branch run
+- Workflows run Node 22 (the locked Supabase packages require it). A test now checks this.
+- Two different closes on one date are rejected. backend/package.json no longer lists filing-narrative.
+
+## Contracts for other stages
+- cascade_status {w1,w2,w3,w4,observations} is stored on each holding (Stage 8/9).
+- earnings_event_{SYMBOL}.gemini = {eps_beat, revenue_beat, source:'numbers'}: legacy key name, no AI.
+- filing_narrative_{SYMBOL} is no longer written; any stored copy is old (Stages 1, 8, 9).
+
+## Shared files touched
+src/shared/params.json (add.qualityObservations, cascade.w3Days, cascade.w4Days); backend/tests/wiring.test.js (one ADD fixture line); backend/package.json (one script removed); Node version in backup, evidence-report, formula-drift, maintenance and tests workflows.
+
+## Part B
+- layer1-gate.js decides whether a verdict is trustworthy. switches.strictInputs (default OFF) holds the rating, writes no history and shows INSUFFICIENT_DATA. While OFF, the run summary lists what would be held.
+- Live now: negative equity scores 2 even with net cash; free cash flow keeps its sign (negative yield is real); SMA200, SMA50 and RSI need their full window.
+- Fund weights, revenue blend, debt, trend, RSI, ETF expense and indicator lengths moved to params.layer1. 30,000 complete-data cases gave identical scores before and after (negative equity excluded).
+- switches.eightKRules (OFF): 3.01 asks for review instead of forcing zero. thesis_review is stored for 3.01 and 4.02.
+- New fields for Stages 8 and 9: score_gate {definitive, held, reasons, coverage}, thesis_review.
+- Also changed, not owned by any stage: backend/lib/range-score.js (reads the same params).
+
+## Shocks, history and remaining numbers
+- shock.js now runs for every holding (SPY is fetched for params.shock.historyYears). Events go to shock_events; the holding carries `shock` {active, type, startDate, catalyst, applied, held}. Stage 1 reads this; it does not run the detector.
+- switches.shockRules (OFF) adds: clipped returns for technicals, median-price cash-flow yield, carried news, and ADD/SPRING/TRIM/SELL/REDUCE held. A critical 8-K still sells.
+- VIX and 10-year yield need the FRED_API_KEY secret. Without them, or before FRED publishes the day, those two triggers are reported as untested.
+- price_history (split-adjusted closes), predictions (on each verdict change) and job_runs are written. A failed write marks the run INCOMPLETE in the run report; it does not hold back the signal.
+- Insider, news and moat numbers are in params.layer1. 60,000 complete-data cases gave identical scores before and after.
+
+## Last additions
+- Growth: the 1-year and 5-year fallback field is gone; a real 0% 3-year growth is used as a value. While strictInputs is off, a company with no 3-year figure is still rated on 1-year growth and listed in the run summary.
+- Unknown cash conversion still uses 0.5 inside the number, but the gate requires the same verdict at any value.
+- Ratings, insider weights and windows, dilution, sharp-drop, tax-gate, 8-K and warning-window numbers are in params.json. 60,000 complete-data cases gave identical scores.
+- switches.providerQuota (OFF): Finnhub, FMP, Polygon and FRED calls of the daily, news and earnings jobs are counted by provider.js.
+- switches.exitRuleV2 (OFF): records one business score per filing (needs financial_facts from the filings stage) and flags two weak filings in a row. The 5-year backtest is not done.
+- shock-check.yml replays docs/handoff/shock-check-events.json, read-only.
+
+## Filed quarters (after the filings stage merged)
+- lib/sec-figures.js reads the q: and b: rows of financial_facts. cashflow.js is no longer called (not deleted).
+- Capex exception, earnings-quality and debt-maturity flags are live again from those rows; no rows means nothing fires. The quarters have not yet been sampled against filings by a person.
+- switches.secCashFlow uses the last four stored quarters (USD only).
+- Debt maturity is current debt over current plus non-current debt at the same date.
+- Not used yet: insider rows from filings (needs the insidersComplete check and the amendment rule), filing_flags.
+- golden/engines.json and formulas/registry.json were not changed. range-score.js (no stage owner) was.
+
+## Acceptance still needed before each switch goes on
+- strictInputs: read the held list from real runs.
+- shockRules: read the shock check table.
+- providerQuota: confirm reserve_calls works in the live database, and route multibagger-screen.js too, so the daily caps count every caller.
+- exitRuleV2: filings data, then the backtest.
+- eightKRules: review on a real 3.01 case or fixture.
+
+## Left for integration
+@formula tags and registry entries for the new rules; momentum and volatility display numbers in quant-engine.js.
+
+## Found for Stage 9
+The dashboard compares momentum_label with STRONG_UP/UP/DOWN/STRONG_DOWN; the engine writes STRONG/POSITIVE/NEUTRAL/NEGATIVE/WEAK.
+
+## Unverified
+Not run on GitHub or against real providers. The nightly scripts were run once each with fake providers.

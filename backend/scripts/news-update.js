@@ -25,7 +25,7 @@
 const path = require('path');
 require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
 
-const axios        = require('axios');
+const axios        = require('../lib/quota-http').wrap(require('axios'));   // counted against provider limits when switches.providerQuota is on
 const logger       = require('../lib/logger');
 const ci           = require('../lib/ci-report');
 const newsAnalyzer = require('../lib/advancedNewsAnalyzer');
@@ -60,6 +60,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 //              17 UTC = 1PM ET (slot 2)
 //              20 UTC = 4:15PM ET (slot 3)
 function getRunSlot() {
+  // The workflow states which schedule started the run, so a late GitHub cron cannot file news under the wrong slot.
+  const given = Number(process.env.NEWS_SLOT);
+  if ([1, 2, 3].includes(given)) return given;
   const hourUTC = new Date().getUTCHours();
   if (hourUTC < 15)  return 1; // 9AM ET run
   if (hourUTC < 19)  return 2; // 1PM ET run
@@ -313,7 +316,8 @@ async function updateNewsOnly() {
           const roundedTotal = Math.round(newTotal * 10) / 10;
           stock.score_breakdown.news = newsScore;
           stock.latest_score         = roundedTotal;
-          stock.composite_signal     = scoreBand(roundedTotal, marketRegime);   // same banding function and regime as the daily engine
+          // a holding the daily run could not rate stays unrated: news alone never creates a verdict
+          stock.composite_signal     = stock.score_gate?.held ? 'INSUFFICIENT_DATA' : stock.shock?.applied ? stock.composite_signal : scoreBand(roundedTotal, marketRegime);   // same banding function and regime as the daily engine
           stock.composite_regime     = marketRegime;
           stock.news_weight_source   = wInfo.source;
         }

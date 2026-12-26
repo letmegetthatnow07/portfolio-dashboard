@@ -74,7 +74,7 @@ t(quant.evaluateSpring(h20, PARAMS.spring.minQuality + 0.1, 0) === true, 'spring
 t(quant.evaluateSpring(h20, PARAMS.spring.minQuality, 0) === false, 'spring needs strictly more than the params quality bar');
 t(quant.evaluateSpring(h20.map(d => ({ ...d, v: 0 })), 9, 0) === false, 'spring cannot fire without volume data');
 t(quant.evaluateSpring(h20, 9, PARAMS.spring.minExcess7d - 1) === false, 'spring rejects a falling knife below params minExcess7d');
-const q63 = [{ fund_score: 6.5 }, { fund_score: 7.5 }];
+const q63 = Array.from({ length: PARAMS.add.qualityObservations }, (_, i) => ({ fund_score: i ? 7.5 : 6.5 }));
 t(quant.evaluateAdd(q63, PARAMS.add.minExcess21d + 1, PARAMS.add.maxRsi - 1, PARAMS.add.maxWeight - 0.01) === true && quant.evaluateAdd(q63, PARAMS.add.minExcess21d + 1, PARAMS.add.maxRsi - 1, PARAMS.add.maxWeight) === false, 'ADD weight limit = params');
 t(quant.evaluateAdd(q63, null, 50, 0.01) === false, 'ADD cannot fire on a missing excess return');
 t(R.looksLikeSplit(-0.75) && R.looksLikeSplit(1.0) && !R.looksLikeSplit(-0.45) && !R.looksLikeSplit(-0.1), 'split guard keeps genuine moves and drops split-shaped ones');

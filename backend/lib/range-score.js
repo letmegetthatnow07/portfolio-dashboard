@@ -42,13 +42,13 @@ function fundPart(f, { capex, sbcMillions }, P) {
   let sbcPenalty = known(0);
   // Unknown cash-flow yield = yield absent although cash flow is not known to be zero or negative.
   const hasYield = f.fcfYield != null, burning = hFcf && f.fcfMargin <= 0, yieldUnknown = !hasYield && !burning;
-  if (!hSbc) sbcPenalty = [0, 2.5];
-  else if (sbcMillions > 0 && f.marketCapM > 0 && yieldUnknown) sbcPenalty = [0, 2.5];
+  if (!hSbc) sbcPenalty = [0, P.MOAT.sbcHeavyPenalty];
+  else if (sbcMillions > 0 && f.marketCapM > 0 && yieldUnknown) sbcPenalty = [0, P.MOAT.sbcHeavyPenalty];
   else if (sbcMillions > 0 && f.marketCapM > 0 && (f.fcfYield != null || (hFcf && f.fcfMargin <= 0))) {
     const fcfM = f.fcfYield != null ? f.fcfYield * f.marketCapM : 0;
     sbcRatio = fcfM > 0 ? sbcMillions / fcfM : 10;
     if (hFcf) margin = known(fcfM > 0 ? Math.max(0, f.fcfMargin * (1 - sbcRatio)) : 0);
-    sbcPenalty = known(sbcRatio > P.SBC_HEAVY_THRESHOLD ? 2.5 : sbcRatio > P.SBC_WATCH_THRESHOLD ? 1 : 0);
+    sbcPenalty = known(sbcRatio > P.SBC_HEAVY_THRESHOLD ? P.MOAT.sbcHeavyPenalty : sbcRatio > P.SBC_WATCH_THRESHOLD ? P.MOAT.sbcWatchPenalty : 0);
   }
   let fcfS = margin ? map(margin, x => c((x / P.FCF_MARGIN_DIVISOR) * 10)) : UNKNOWN;
   if (margin && margin[0] > 0 && (!hSbc || (sbcMillions > 0 && yieldUnknown))) fcfS = [0, fcfS[1]];          // unknown SBC could absorb the cash flow
@@ -56,19 +56,14 @@ function fundPart(f, { capex, sbcMillions }, P) {
   if (!hCapex) fcfS = hull(fcfS, bonus(fcfS)); else if (capex.capexException) fcfS = bonus(fcfS);
 
   let deS = UNKNOWN;
-  if (hDe) {
-    if (f.debtToEquity < 0) {
-      const cash = f._raw?.cashM ?? 0, debt = f._raw?.totalDebtM ?? 0, netCash = cash > debt && cash > 0;
-      deS = known(netCash ? 10 : debt > 0 ? 2 : 5);
-    } else deS = known(c(10 - (f.debtToEquity / 2.0) * 10));
-  }
+  if (hDe) deS = known(f.debtToEquity < 0 ? P.NEGATIVE_EQUITY_SCORE : c(10 - (f.debtToEquity / P.DEBT_EQUITY_ZERO_SCORE_AT) * 10));
 
   const growthS = g => c(P.REV_GROWTH_NEUTRAL_SCORE + g / P.REV_GROWTH_DIVISOR);
   const cagrS = h3 ? known(growthS(cagr)) : UNKNOWN, yoyS = h1 ? known(growthS(yoy)) : UNKNOWN;
-  let revGS = [yoyS[0] * 0.40 + cagrS[0] * 0.60, yoyS[1] * 0.40 + cagrS[1] * 0.60];
+  let revGS = [0, 1].map(i => yoyS[i] * P.REV_BLEND.yoy + cagrS[i] * P.REV_BLEND.cagr);
   if (h3 && h1) {
-    let x = cagr !== 0 && yoy !== 0 ? revGS[0] : cagr !== 0 ? cagrS[0] : yoyS[0];
-    if (cagr !== 0 && yoy !== 0 && yoy > cagr * 1.5 && cagr < 0.05) x = Math.min(x, 6.5);
+    let x = revGS[0];
+    if (yoy > cagr * P.LOW_BASE.multiple && cagr < P.LOW_BASE.cagrBelow) x = Math.min(x, P.LOW_BASE.cap);
     revGS = known(x);
   }
 
@@ -76,14 +71,14 @@ function fundPart(f, { capex, sbcMillions }, P) {
   const hyper = (h3 && cagr <= P.HYPERGROWTH_CAGR_MIN) || (hGm && gm <= P.HYPERGROWTH_GM_MIN) || peak === true ? false
     : (h3 && hGm && peak === false) ? true : null;
 
-  const moatGm = hGm ? known(c((gm - 0.30) / 0.05)) : UNKNOWN;
-  const conv = hFcf && isNum(f.fcfConversion) && has.opMargin ? known(c(f.fcfConversion * 6.67)) : UNKNOWN;
+  const moatGm = hGm ? known(c((gm - P.MOAT.grossMarginFloor) / P.MOAT.grossMarginStep)) : UNKNOWN;
+  const conv = hFcf && isNum(f.fcfConversion) && has.opMargin ? known(c(f.fcfConversion * P.MOAT.conversionScale)) : UNKNOWN;
   if (conv === UNKNOWN) missing.push('fcf_conversion');
-  const hurdle = hRoic ? known(c(((f.roic - 0.15) / 0.10) * 10)) : UNKNOWN;
+  const hurdle = hRoic ? known(c(((f.roic - P.MOAT.roicHurdle) / P.MOAT.roicRange) * 10)) : UNKNOWN;
   if (yieldUnknown) missing.push('fcf_yield');
   // A cash-burning company gets no yield adjustment in the live formula. Mirrored here on purpose; flagged for a decision.
-  const moatYield = hasYield ? known(f.fcfYield < P.MOAT_FCF_YIELD.low ? -1 : f.fcfYield > P.MOAT_FCF_YIELD.high ? 1 : 0) : yieldUnknown ? [-1, 1] : known(0);
-  const moat = [0, 1].map(i => c(parseFloat((hurdle[i] * 0.30 + moatGm[i] * 0.25 + cagrS[i] * 0.25 + conv[i] * 0.20
+  const moatYield = hasYield ? known(f.fcfYield < P.MOAT_FCF_YIELD.low ? -P.MOAT.yieldAdjustment : f.fcfYield > P.MOAT_FCF_YIELD.high ? P.MOAT.yieldAdjustment : 0) : yieldUnknown ? [-P.MOAT.yieldAdjustment, P.MOAT.yieldAdjustment] : known(0);
+  const moat = [0, 1].map(i => c(parseFloat((hurdle[i] * P.MOAT.weights.hurdle + moatGm[i] * P.MOAT.weights.grossMargin + cagrS[i] * P.MOAT.weights.growth + conv[i] * P.MOAT.weights.conversion
     - sbcPenalty[1 - i] + moatYield[i]).toFixed(1))));
   const fy = f.fcfYield;
   const adjFor = y => (P.FCF_YIELD_ADJ.find(([min]) => y > min) || [0, P.FCF_YIELD_ADJ_FLOOR])[1];
@@ -92,18 +87,18 @@ function fundPart(f, { capex, sbcMillions }, P) {
   const outcomes = [];
   for (const h of branches(hyper)) for (const p of branches(peak)) {
     outcomes.push([0, 1].map(i => {
-      let s = h ? revGS[i] * 0.55 + fcfS[i] * 0.15 + roicS[i] * 0.15 + deS[i] * 0.15
-        : roicS[i] * 0.40 + fcfS[i] * 0.30 + deS[i] * 0.20 + revGS[i] * 0.10;
+      const w = P.FUND_WEIGHTS[h ? 'hypergrowth' : 'standard'];
+      let s = roicS[i] * w.roic + fcfS[i] * w.fcf + deS[i] * w.debt + revGS[i] * w.growth;
       if (p) s = Math.min(s, P.CYCLICAL_PEAK_SCORE_CAP);
-      s = c(parseFloat((s * 0.80 + moat[i] * 0.20).toFixed(2)));
+      s = c(parseFloat((s * (1 - P.MOAT_BLEND) + moat[i] * P.MOAT_BLEND).toFixed(2)));
       return c(s + valAdj[i]);
     }));
   }
   const [lo, hi] = hull(...outcomes);
 
   // coverage = the four weighted fund inputs; if the formula branch is unknown, take the lower coverage
-  const cover = w => w[0] * !!hRoic + w[1] * !!hFcf + w[2] * !!hDe + w[3] * !!(h3 && h1);
-  const coverage = Math.min(...branches(hyper).map(h => cover(h ? [0.15, 0.15, 0.15, 0.55] : [0.40, 0.30, 0.20, 0.10])));
+  const cover = w => w.roic * !!hRoic + w.fcf * !!hFcf + w.debt * !!hDe + w.growth * !!(h3 && h1);
+  const coverage = Math.min(...branches(hyper).map(h => cover(P.FUND_WEIGHTS[h ? 'hypergrowth' : 'standard'])));
   return { lo, hi, coverage: +coverage.toFixed(6), missing };
 }
 
@@ -113,7 +108,7 @@ function withSecCash(f, cash) {
   const margin = cash.fcf / cash.revenue, op = f.has?.opMarginValue;
   return {
     ...f, fcfMargin: margin, fcfMarginKnown: true,
-    fcfYield: cash.fcf > 0 && f.marketCapM > 0 ? cash.fcf / 1e6 / f.marketCapM : null,
+    fcfYield: f.marketCapM > 0 ? cash.fcf / 1e6 / f.marketCapM : null,
     fcfConversion: op > 0 ? Math.min(1.5, margin / op) : f.fcfConversion,
   };
 }
