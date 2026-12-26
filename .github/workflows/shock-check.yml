@@ -1,0 +1,30 @@
+name: Shock detector check
+
+# Read-only. Runs when the events file or the check itself changes, on any branch.
+on:
+  push:
+    paths:
+      - 'docs/handoff/shock-check-events.json'
+      - 'backend/scripts/shock-check.js'
+      - '.github/workflows/shock-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+        working-directory: backend
+      - run: node scripts/shock-check.js
+        working-directory: backend
+        env:
+          POLYGON_API_KEY: ${{ secrets.POLYGON_API_KEY }}
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
