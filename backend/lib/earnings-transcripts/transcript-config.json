@@ -1,0 +1,13 @@
+{
+  "baseUrl": "https://api.equibles.com/v1",
+  "quartersPerCompany": 4,
+  "passShare": 0.9,
+  "explainedStatuses": ["notPublished", "noCallHeld"],
+  "pendingGraceDays": 10,
+  "eventsPageSize": 100,
+  "turnsPageSize": 200,
+  "maxEventPages": 5,
+  "maxTranscriptPages": 25,
+  "timeoutMs": 20000,
+  "progressMaxAgeDays": 14
+}
