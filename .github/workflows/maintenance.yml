@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Untrack node_modules and logs
         run: git rm -r -q --cached --ignore-unmatch backend/node_modules backend/logs/app.log
