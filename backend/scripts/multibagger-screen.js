@@ -298,6 +298,10 @@ async function main() {
   {
     const _issues = [...runFailures, ...(sv.error ? [`History not saved to Supabase: ${sv.error}`] : [])];
     if (blob.runStats.stale) _issues.push(`${blob.runStats.stale} result(s) are stale (data unavailable, no new buying for them)`);
+    for (const r of [...Object.values(blob.portfolio), ...Object.values(blob.watchlist)].filter(Boolean)) {
+      if (r.stale) _issues.push(`${r.symbol}: stale, ${r.staleReason || 'reason not recorded'}`);
+      else if (r.status === 'NO_DATA') _issues.push(`${r.symbol}: no data, ${r.noDataCode || (r.reasons || [])[0] || 'reason not recorded'}`);
+    }
     ci.finish('Compounder thesis check', _issues, { 'Holdings checked': blob.runStats.portfolioChecked, 'Holdings not due': blob.runStats.portfolioNotDue, 'Watchlist screened': blob.runStats.watchlistScreened, 'Failed': blob.runStats.failed, 'Stale': blob.runStats.stale, 'No data': blob.runStats.noData });
   }
   // Stability report: how often does the stable status flip vs the raw signal?

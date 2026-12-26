@@ -931,7 +931,11 @@ async function peersWithout(key, symbol, cikOf) {
   const members = industry.constituentsFor(key, SECTOR_CONSTITUENTS);
   const cik = async s => { try { return await cikOf(s); } catch (_) { return undefined; } };
   const own = await cik(symbol);
-  let unsure = own === undefined;
+  if (own === undefined) {                                          // lookup is down: do not try once per company
+    const others = members.filter(x => x !== symbol);
+    return { member: others.length < members.length ? true : null, others };
+  }
+  let unsure = false;
   const others = [];
   for (const m of members) {
     if (m === symbol) continue;
@@ -950,7 +954,9 @@ async function peersWithout(key, symbol, cikOf) {
 async function sectorViewFor({ data, fund, symbol, key, cikOf, maxAgeMs = 8 * 86400000 }) {
   const used = data?.[key] ? key : industry.priceEtfFor(key);
   if (!key || !used || !data?.[used]) return data;
-  if ((await peersWithout(used, symbol, cikOf)).member === false) return data;
+  // a dashboard request must not hang on the SEC: after a few seconds the company number counts as unknown
+  const quick = s => Promise.race([Promise.resolve(cikOf(s)), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 4000).unref?.())]);
+  if ((await peersWithout(used, symbol, quick)).member === false) return data;
   const own = fund?.data?.[`${used}~${symbol}`];
   const fresh = own && Date.now() - Date.parse(own.asOf) < maxAgeMs;
   return { ...data, [used]: { ...data[used], fund: fresh ? own.assessment : null } };

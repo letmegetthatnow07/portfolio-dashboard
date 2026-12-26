@@ -44,6 +44,7 @@ const { createClient: createSupabaseClient } = require('@supabase/supabase-js');
 const SLEEP_BETWEEN_STOCKS_MS = 15000;
 const TODAY = sessionDate();   // New York session date
 const runIssues = [];   // problems collected for the end-of-run report
+const cashRows = [];    // score with and without SEC cash flow
 const rangeRows = [];   // side-by-side verdicts, printed in the run summary
 let saveFailures = 0;   // Redis saves that failed: the run must NOT look successful if scores were calculated but not stored
 
@@ -275,7 +276,7 @@ class PriceAnalyzer {
         const _fcfRev = m.revenueTTM || m.revenueAnnual || 0;
         // Real free-cash-flow margin only. Operating margin is NOT free cash flow, so it is never used as a stand-in.
         const _fcfPct = typeof m.freeCashFlowMarginTTM === 'number' ? m.freeCashFlowMarginTTM / 100
-          : (m.operatingCashFlowTTM > 0 && _fcfRev > 0 ? (m.operatingCashFlowTTM + (m.capitalExpendituresTTM || 0)) / _fcfRev : null);
+          : (m.operatingCashFlowTTM > 0 && typeof m.capitalExpendituresTTM === 'number' && _fcfRev > 0 ? (m.operatingCashFlowTTM + m.capitalExpendituresTTM) / _fcfRev : null);   // unknown capex is not zero
         const fcfMarginKnown = _fcfPct != null;
         const fcfMarginRaw  = fcfMarginKnown ? _fcfPct : 0;
         const opMarginRaw   = (m.operatingMarginTTM || 0) / 100;
@@ -495,6 +496,7 @@ class PriceAnalyzer {
         const thirtyDaysAgo = new Date();
         thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
         const recentBuyers = new Set();
+        let unpriced = false;          // a buy or sale with no price makes the dollar totals unknown, never $1
 
         const titleWeight = (title) => {
           if (!title) return 1;
@@ -536,7 +538,8 @@ class PriceAnalyzer {
           if (NON_ECONOMIC.has(code)) return;
 
           if (code === 'P') {
-            const rawVal = shares * (price || 1);
+            if (!(price > 0)) { unpriced = true; return; }
+            const rawVal = shares * price;
             totalBought    += rawVal * tw;
             totalRawBought += rawVal;
             if (tradeDate >= thirtyDaysAgo) {
@@ -551,11 +554,13 @@ class PriceAnalyzer {
           if (code === 'S') {
             const is10b51 = trade.is10b51 ?? trade.automaticTransaction ?? false;
             const weight   = is10b51 ? 0.5 : 1.0;
-            totalSold += shares * (price || 1) * weight;
+            if (!(price > 0)) { unpriced = true; return; }
+            totalSold += shares * price * weight;
             return;
           }
         });
 
+        if (unpriced) return null;
         return {
           bought:     totalBought,
           sold:       totalSold,
@@ -564,36 +569,14 @@ class PriceAnalyzer {
           _source:    'sec-api',
         };
       }
-    } catch (e) { /* try Finnhub fallback */ }
-
-    try {
-      const startStr = new Date(new Date().setMonth(new Date().getMonth() - 6))
-        .toISOString().split('T')[0];
-      const endStr = new Date().toISOString().split('T')[0];
-      const res = await axios.get(
-        `https://finnhub.io/api/v1/stock/insider-sentiment?symbol=${symbol}` +
-        `&from=${startStr}&to=${endStr}&token=${process.env.FINNHUB_API_KEY}`,
-        { timeout: 8000 }
-      );
-      if (res.data?.data?.length > 0) {
-        const sorted  = [...res.data.data].sort((a, b) => b.month?.localeCompare(a.month ?? '') ?? 0);
-        const weights = [3, 2, 1];
-        let wSum = 0, wTot = 0;
-        sorted.slice(0, 3).forEach((m, i) => {
-          const w = weights[i] ?? 1;
-          wSum += (m.mspr ?? 0) * w;
-          wTot += w;
-        });
-        const recentMspr = wTot > 0 ? wSum / wTot : 0;
-        if (recentMspr > 0) return { bought: recentMspr * 1_000_000, sold: 0, rawBought: Infinity, _source: 'finnhub' };
-        if (recentMspr < 0) return { bought: 0, sold: Math.abs(recentMspr) * 1_000_000, rawBought: 0, _source: 'finnhub' };
-      }
-    } catch (e) { /* fall through */ }
+    } catch (e) { logger.warn(`  Insider feed unavailable for ${symbol}: ${e.message}`); }
+    // No fallback: the other feed gives only a ratio, and turning it into dollars invented trades. Unknown stays unknown.
     return null;
   }
 
   calculateScore(priceData, fundamentals, technicals, ratings, analyzedNews, insiderData, capexException = false, newsScoreOverride = null, isETF = false, expenseRatio = null, recent8K = null) {
     let fundScore = 5, techScore = 5, ratingScore = 5, newsScore = 5, insiderScore = 5;
+    if (insiderData?._source === 'finnhub') insiderData = null;   // an older cached ratio-to-dollars record is not data
     const _missing = [];   // components whose value is an assumed neutral because the input was unavailable (shown, never hidden)
     let adjFcfMargin = null;
 
@@ -831,13 +814,9 @@ class PriceAnalyzer {
     if (insiderData) {
       // INSIDER_MIN_BUY_USD from SCORING_PARAMS
       const { bought, sold, cluster30d = 0 } = insiderData;
-      // JSON turns Infinity into null in the Redis cache; a Finnhub-sourced record has no dollar floor by design
-      const rawBought = insiderData.rawBought == null ? (insiderData._source === 'finnhub' ? Infinity : bought) : insiderData.rawBought;
+      const rawBought = insiderData.rawBought ?? bought;
 
-      // FIX: Finnhub fallback tags rawBought = Infinity so it always clears this threshold.
-      // The $50K floor filters token SEC-API purchases (CEO buys $3K of stock = noise).
-      // Finnhub MSPR is a ratio-based signal — magnitude is not in dollars, so the dollar
-      // threshold is inapplicable. Directional signal (positive vs negative MSPR) is reliable.
+      // The buy floor filters token purchases.
       const effectiveBought = rawBought >= SCORING_PARAMS.INSIDER_MIN_BUY_USD ? bought : 0;
       const clusterBonus    = cluster30d >= 3 ? 1.5 : cluster30d === 2 ? 0.5 : 0;
 
@@ -1359,6 +1338,18 @@ function writeRangeSummary(rows) {
   catch (e) { logger.warn(`Could not write the run summary: ${e.message}`); }
 }
 
+/** Before-and-after for the SEC cash-flow fix. */
+function writeCashSummary(rows) {
+  if (!rows.length) return;
+  const on = PARAMS.switches.secCashFlow;
+  const table = [`### Cash-flow fix: before and after (live today: ${on ? 'WITH' : 'WITHOUT'} SEC cash flow)`, '',
+    '| Stock | Without | Band | With SEC cash flow | Band | Detail |', '|---|---|---|---|---|---|',
+    ...rows.map(r => `| ${r.symbol} | ${r.provider.toFixed(2)} | ${scoreBand(r.provider, r.marketRegime)} | ${r.sec.toFixed(2)} | ${scoreBand(r.sec, r.marketRegime)} | ${r.note} |`)].join('\n');
+  logger.info(`\n${table}`);
+  try { if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${table}\n\n`); }
+  catch (e) { logger.warn(`Could not write the run summary: ${e.message}`); }
+}
+
 async function updateMarketData() {
   const storage  = new PortfolioStorage();
   const analyzer = new PriceAnalyzer();
@@ -1612,6 +1603,19 @@ async function updateMarketData() {
         // TDZ FIX: maxDrawdown declared before calculateScore to avoid temporal dead zone crash.
         const maxDrawdown = technicals ? computeMaxDrawdown(technicals.historyAsc) : null;
 
+        // ── Cash flow from SEC filings ──────────────────────────────────────────
+        // switches.secCashFlow decides which version is LIVE; both are printed so the change can be judged first.
+        let secCash = { state: 'MISSING', reason: 'not an operating company' };
+        if (!instrumentIsETF && fundamentals) {
+          try { secCash = await require('../lib/sec/cashflow').fetchCashFlowTTM(stock.symbol, TODAY); }
+          catch (e) { secCash = { state: 'FAILED', reason: e.message }; }
+        }
+        const providerFundamentals = fundamentals ? { ...fundamentals } : fundamentals;
+        if (PARAMS.switches.secCashFlow && secCash.state === 'OK') fundamentals = require('../lib/range-score').withSecCash(fundamentals, secCash);
+        const otherFundamentals = !fundamentals ? null
+          : PARAMS.switches.secCashFlow ? { ...providerFundamentals, _earningsQualityFlag: earningsQualityFlag }
+          : { ...require('../lib/range-score').withSecCash(fundamentals, secCash) };
+
         const scoreObj = analyzer.calculateScore(
           priceData, fundamentals, technicals,
           ratings, null, insiderData, capexException,
@@ -1660,6 +1664,16 @@ async function updateMarketData() {
           }
         }
 
+        if (!instrumentIsETF && otherFundamentals) {
+          try {
+            const other = analyzer.calculateScore(priceData, otherFundamentals, technicals, ratings, null, insiderData, capexException, intradayNewsScore, false, null, recent8K);
+            const otherTotal = other._8kCriticalOverride ? other.total : Math.max(0, Math.min(10, other.total + (earningsCtx.compositePoints || 0)));
+            const [provider, sec] = PARAMS.switches.secCashFlow ? [otherTotal, scoreObj.total] : [scoreObj.total, otherTotal];
+            cashRows.push({ symbol: stock.symbol, provider, sec, marketRegime,
+              note: secCash.state === 'OK' ? `FCF margin ${(100 * secCash.fcf / secCash.revenue).toFixed(1)}% to ${secCash.periodEnd}` : `no change: ${secCash.reason}` });
+          } catch (e) { logger.warn(`  Cash-flow comparison failed for ${stock.symbol}: ${e.message}`); }
+        }
+
         // ── Side-by-side range check (must run before fcfMargin is overwritten below) ──
         let rangeResult = null;
         if (!instrumentIsETF) {
@@ -1667,9 +1681,7 @@ async function updateMarketData() {
             // Loaded here, inside try: this trial feature must never be able to stop the daily run.
             const { rangeCheck } = require('../lib/range-score');   // side-by-side only: never changes a score or signal
             // Trial inputs straight from SEC filings. They feed the trial column only.
-            const { fetchCashFlowTTM } = require('../lib/sec/cashflow');
             const { fetchInsiderForm4 } = require('../lib/sec/form4');
-            const secCash = await fetchCashFlowTTM(stock.symbol, TODAY);
             const form4 = await fetchInsiderForm4(stock.symbol, TODAY);
             const form4Score = form4.state === 'OK'      // scored by the live insider rules, on verified trades
               ? analyzer.calculateScore(priceData, { ...fundamentals }, technicals, ratings, null, form4, capexException).insider : null;
@@ -1751,24 +1763,8 @@ async function updateMarketData() {
           // W5 FIX: explicit date sort — safer than relying on DB ordering + .reverse().
           const history252d = (supData || []).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
 
-          let _moatStrength = null;
-          try {
-            const _rc2 = await getRedisClient();
-            if (_rc2) {
-              const _fnRaw = await _rc2.get(`filing_narrative_${stock.symbol}`).catch(() => null);
-              if (_fnRaw) {
-                const _fn = JSON.parse(_fnRaw);
-                const _ms = _fn?.gemini?.regulatory_moat_strength;
-                if (typeof _ms === 'number' && _ms >= 1 && _ms <= 5) _moatStrength = _ms;
-              }
-            }
-          } catch (e) { /* moat strength unavailable — use defaults */ }
-
-          const _moatWindows = {
-            5: [11, 32], 4: [9, 27], 3: [7, 21], 2: [5, 15], 1: [4, 12]
-          };
-          const [_w1Days, _w2Days] = _moatWindows[_moatStrength] ?? [7, 21];
-          logger.info(`  🏛️  Moat strength: ${_moatStrength ?? 'none'} → W1 window: ${_w1Days}d, W2 window: ${_w2Days}d`);
+          // Same warning windows for every company, from params.json. (An AI moat rating used to change them.)
+          const { w1Days: _w1Days, w2Days: _w2Days } = PARAMS.cascade;
 
           regimeStatus = typeof quantEngine.evaluateFractalDecay === 'function'
             ? quantEngine.evaluateFractalDecay(history252d, noiseDecay, { w1: _w1Days, w2: _w2Days })
@@ -1977,6 +1973,7 @@ async function updateMarketData() {
     logger.info('╚════════════════════════════════════════════════════════════╝');
 
     writeRangeSummary(rangeRows);
+    writeCashSummary(cashRows);
     if (saveFailures > 0) runIssues.push(`${saveFailures} Redis save(s) failed: scores were calculated but NOT stored`);
     ci.finish('EOD quality engine', runIssues, { 'Stocks in portfolio': stocks.length, 'Stocks with problems': runIssues.length });
     const client = await getRedisClient();

@@ -171,12 +171,13 @@
       "minCoverage": 0
     }
   },
+  "cascade": {"w1Days": 7, "w2Days": 21},
   "switches": {
     "exitRuleV2": false,
     "eightKRules": false,
     "sectorPriceTwoReadings": false,
     "shockRules": false,
-    "systemHalt": false
+    "systemHalt": false, "secCashFlow": false
   },
   "correlation": {"mild": 0.3, "flag": 0.65, "high": 0.75, "extreme": 0.85},
   "peers": {"minPeers": 8, "note": "Fewest other companies with matched figures before a comparison is shown."},

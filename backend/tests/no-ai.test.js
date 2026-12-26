@@ -8,10 +8,13 @@ let pass = 0, fail = 0;
 const t = (ok, name, x) => { ok ? pass++ : (fail++, console.log('FAIL', name, JSON.stringify(x) ?? '')); };
 
 // 1. code gate
-for (const f of ['lib/multibagger.js', 'lib/earnings-context.js']) {
+for (const f of ['lib/multibagger.js', 'lib/earnings-context.js', 'lib/quant-engine.js', 'scripts/daily-update.js']) {
   const code = fs.readFileSync(path.join(__dirname, '..', f), 'utf8').split('\n').filter(l => !/^\s*(\*|\/\/|\/\*)/.test(l)).join('\n');
   t(!/gemini|thesis_status|management_confidence/i.test(code), `${f} reads no AI field`);
 }
+
+const daily = fs.readFileSync(path.join(__dirname, '../scripts/daily-update.js'), 'utf8');
+t(!/1_000_000, sold|rawBought: Infinity/.test(daily), 'no ratio turned into insider dollars');
 
 // 2. perturbation: extreme AI values change nothing
 const strip = r => JSON.stringify(r, (k, v) => (k === 'asOf' || k === 'daysSince' ? undefined : v));
