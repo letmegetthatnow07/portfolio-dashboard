@@ -9,7 +9,6 @@
     "calculate-matrix": "node scripts/generate-correlation.js",
     "generate-correlation": "node scripts/generate-correlation.js",
     "earnings-event": "node scripts/earnings-event.js",
-    "filing-narrative": "node scripts/filing-narrative.js",
     "multibagger": "node scripts/multibagger-screen.js",
     "test": "node tests/run-all.js"
   },

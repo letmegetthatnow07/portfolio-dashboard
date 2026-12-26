@@ -8,19 +8,26 @@ const { PARAMS, isNum } = require('./params');
 const dayKey = t => new Date(t).toISOString().slice(0, 10);
 const clean = arr => (Array.isArray(arr) ? arr : []).filter(b => b && isNum(b.t) && isNum(b.c) && b.c > 0);
 
+/** One close per session date. Two different closes for one date: neither can be trusted, so the date is dropped. */
+function byDate(bars) {
+  const closes = new Map(), conflicts = new Set();
+  for (const b of clean(bars)) {
+    const k = dayKey(b.t);
+    if (closes.has(k) && closes.get(k) !== b.c) conflicts.add(k);
+    closes.set(k, b.c);
+  }
+  for (const k of conflicts) closes.delete(k);
+  return closes;
+}
+
 /** Simple daily returns on the dates BOTH series have, oldest -> newest. */
 function alignedReturns(stockBars, benchBars) {
-  const bench = new Map(clean(benchBars).map(b => [dayKey(b.t), b.c]));
+  const bench = byDate(benchBars);
   // The benchmark's own dates are the session calendar: a pair is a daily return only if the two dates are neighbours in it.
-  const session = new Map([...bench.keys()].sort().map((k, i) => [k, i]));
+  const session = new Map([...new Set(clean(benchBars).map(b => dayKey(b.t)))].sort().map((k, i) => [k, i]));
   let gaps = 0;
-  const seen = new Set(), common = [];
-  for (const b of clean(stockBars)) {
-    const k = dayKey(b.t);
-    if (seen.has(k)) continue;
-    seen.add(k);
-    if (bench.has(k)) common.push({ k, s: b.c, m: bench.get(k) });
-  }
+  const common = [];
+  for (const [k, c] of byDate(stockBars)) if (bench.has(k)) common.push({ k, s: c, m: bench.get(k) });
   common.sort((a, b) => (a.k < b.k ? -1 : 1));
   const stock = [], benchR = [], dates = [];
   for (let i = 1; i < common.length; i++) {

@@ -42,5 +42,22 @@ t(/event_type:\s+'RESULTS_RELEASED'/.test(read('scripts/earnings-event.js')), 'e
 const wf = read('../.github/workflows/daily-update.yml');
 t(!/\|\| true/.test(wf) && !/filing-narrative|GEMINI/.test(wf) && !/npm install/.test(wf), 'workflow hides no failure and runs no AI step');
 
+// A market holiday has no bar in either series, so the sessions on each side are neighbours and the return counts.
+const h = R.alignedReturns([bar(0, 100), bar(2, 110)], [bar(0, 100), bar(2, 101)]);
+t(h.stock.length === 1 && !h.gaps, 'holiday is not a gap', h);
+// The same bar twice counts once. Two different closes for one date are dropped, and no return jumps across them.
+const same = R.alignedReturns([bar(0, 100), bar(1, 110), bar(1, 110)], [bar(0, 100), bar(1, 101)]);
+t(same.stock.length === 1 && near(same.stock[0], 0.10), 'identical duplicate counts once', same);
+for (const [s2, b2, who] of [[[bar(1, 999)], [], 'stock'], [[], [bar(1, 999)], 'benchmark']]) {
+  const d = R.alignedReturns([bar(0, 100), bar(1, 110), bar(2, 121), ...s2], [bar(0, 100), bar(1, 101), bar(2, 102), ...b2]);
+  t(d.stock.length === 0 && d.gaps === 1, `conflicting ${who} date is rejected`, d);
+}
+
+// Every workflow runs a Node version that the locked packages accept.
+const lock = require('../package-lock.json').packages;
+const nodeNeeded = Math.max(0, ...Object.values(lock).filter(p => !p.dev).map(p => Number(/^>=\s*(\d+)[.\d]*$/.exec(p.engines?.node ?? '')?.[1] ?? 0)));
+const dir = path.join(__dirname, '../../.github/workflows');
+for (const f of fs.readdirSync(dir)) for (const m of fs.readFileSync(path.join(dir, f), 'utf8').matchAll(/node-version:\s*'?(\d+)/g)) t(Number(m[1]) >= nodeNeeded, `${f} uses Node ${m[1]}, packages need ${nodeNeeded}`);
+
 console.log(fail ? `FAILED ${fail} of ${pass + fail}` : `OK: ${pass} stage2 tests passed`);
 process.exit(fail ? 1 : 0);
