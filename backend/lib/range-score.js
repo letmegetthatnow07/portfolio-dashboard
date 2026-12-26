@@ -42,13 +42,13 @@ function fundPart(f, { capex, sbcMillions }, P) {
   let sbcPenalty = known(0);
   // Unknown cash-flow yield = yield absent although cash flow is not known to be zero or negative.
   const hasYield = f.fcfYield != null, burning = hFcf && f.fcfMargin <= 0, yieldUnknown = !hasYield && !burning;
-  if (!hSbc) sbcPenalty = [0, 2.5];
-  else if (sbcMillions > 0 && f.marketCapM > 0 && yieldUnknown) sbcPenalty = [0, 2.5];
+  if (!hSbc) sbcPenalty = [0, P.MOAT.sbcHeavyPenalty];
+  else if (sbcMillions > 0 && f.marketCapM > 0 && yieldUnknown) sbcPenalty = [0, P.MOAT.sbcHeavyPenalty];
   else if (sbcMillions > 0 && f.marketCapM > 0 && (f.fcfYield != null || (hFcf && f.fcfMargin <= 0))) {
     const fcfM = f.fcfYield != null ? f.fcfYield * f.marketCapM : 0;
     sbcRatio = fcfM > 0 ? sbcMillions / fcfM : 10;
     if (hFcf) margin = known(fcfM > 0 ? Math.max(0, f.fcfMargin * (1 - sbcRatio)) : 0);
-    sbcPenalty = known(sbcRatio > P.SBC_HEAVY_THRESHOLD ? 2.5 : sbcRatio > P.SBC_WATCH_THRESHOLD ? 1 : 0);
+    sbcPenalty = known(sbcRatio > P.SBC_HEAVY_THRESHOLD ? P.MOAT.sbcHeavyPenalty : sbcRatio > P.SBC_WATCH_THRESHOLD ? P.MOAT.sbcWatchPenalty : 0);
   }
   let fcfS = margin ? map(margin, x => c((x / P.FCF_MARGIN_DIVISOR) * 10)) : UNKNOWN;
   if (margin && margin[0] > 0 && (!hSbc || (sbcMillions > 0 && yieldUnknown))) fcfS = [0, fcfS[1]];          // unknown SBC could absorb the cash flow
@@ -71,14 +71,14 @@ function fundPart(f, { capex, sbcMillions }, P) {
   const hyper = (h3 && cagr <= P.HYPERGROWTH_CAGR_MIN) || (hGm && gm <= P.HYPERGROWTH_GM_MIN) || peak === true ? false
     : (h3 && hGm && peak === false) ? true : null;
 
-  const moatGm = hGm ? known(c((gm - 0.30) / 0.05)) : UNKNOWN;
-  const conv = hFcf && isNum(f.fcfConversion) && has.opMargin ? known(c(f.fcfConversion * 6.67)) : UNKNOWN;
+  const moatGm = hGm ? known(c((gm - P.MOAT.grossMarginFloor) / P.MOAT.grossMarginStep)) : UNKNOWN;
+  const conv = hFcf && isNum(f.fcfConversion) && has.opMargin ? known(c(f.fcfConversion * P.MOAT.conversionScale)) : UNKNOWN;
   if (conv === UNKNOWN) missing.push('fcf_conversion');
-  const hurdle = hRoic ? known(c(((f.roic - 0.15) / 0.10) * 10)) : UNKNOWN;
+  const hurdle = hRoic ? known(c(((f.roic - P.MOAT.roicHurdle) / P.MOAT.roicRange) * 10)) : UNKNOWN;
   if (yieldUnknown) missing.push('fcf_yield');
   // A cash-burning company gets no yield adjustment in the live formula. Mirrored here on purpose; flagged for a decision.
-  const moatYield = hasYield ? known(f.fcfYield < P.MOAT_FCF_YIELD.low ? -1 : f.fcfYield > P.MOAT_FCF_YIELD.high ? 1 : 0) : yieldUnknown ? [-1, 1] : known(0);
-  const moat = [0, 1].map(i => c(parseFloat((hurdle[i] * 0.30 + moatGm[i] * 0.25 + cagrS[i] * 0.25 + conv[i] * 0.20
+  const moatYield = hasYield ? known(f.fcfYield < P.MOAT_FCF_YIELD.low ? -P.MOAT.yieldAdjustment : f.fcfYield > P.MOAT_FCF_YIELD.high ? P.MOAT.yieldAdjustment : 0) : yieldUnknown ? [-P.MOAT.yieldAdjustment, P.MOAT.yieldAdjustment] : known(0);
+  const moat = [0, 1].map(i => c(parseFloat((hurdle[i] * P.MOAT.weights.hurdle + moatGm[i] * P.MOAT.weights.grossMargin + cagrS[i] * P.MOAT.weights.growth + conv[i] * P.MOAT.weights.conversion
     - sbcPenalty[1 - i] + moatYield[i]).toFixed(1))));
   const fy = f.fcfYield;
   const adjFor = y => (P.FCF_YIELD_ADJ.find(([min]) => y > min) || [0, P.FCF_YIELD_ADJ_FLOOR])[1];

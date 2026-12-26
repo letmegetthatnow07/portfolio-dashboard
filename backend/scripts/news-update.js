@@ -317,7 +317,7 @@ async function updateNewsOnly() {
           stock.score_breakdown.news = newsScore;
           stock.latest_score         = roundedTotal;
           // a holding the daily run could not rate stays unrated: news alone never creates a verdict
-          stock.composite_signal     = stock.score_gate?.held ? 'INSUFFICIENT_DATA' : scoreBand(roundedTotal, marketRegime);   // same banding function and regime as the daily engine
+          stock.composite_signal     = stock.score_gate?.held ? 'INSUFFICIENT_DATA' : stock.shock?.applied ? stock.composite_signal : scoreBand(roundedTotal, marketRegime);   // same banding function and regime as the daily engine
           stock.composite_regime     = marketRegime;
           stock.news_weight_source   = wInfo.source;
         }

@@ -37,6 +37,9 @@ const { sessionStatus, sessionDate } = require('../lib/market-calendar');
 const { createStore } = require('../lib/evidence-store');
 const { cascadeStatus } = require('../lib/cascade-status');
 const { inputGate } = require('../lib/layer1-gate');
+const { detectShock } = require('../lib/shock');
+const shockRules = require('../lib/shock-rules');
+const history = require('../lib/history-writer');
 
 const { createClient: createRedisClient }    = require('redis');
 const { createClient: createSupabaseClient } = require('@supabase/supabase-js');
@@ -403,33 +406,37 @@ class PriceAnalyzer {
     return null;
   }
 
-  async fetchTechnicals(symbol) {
+  async fetchTechnicals(symbol, years = 1) {
     try {
       const end   = new Date();
       const start = new Date();
-      start.setFullYear(start.getFullYear() - 1);
+      start.setFullYear(start.getFullYear() - years);
       const res = await axios.get(
         `https://api.polygon.io/v2/aggs/ticker/${symbol}/range/1/day` +
         `/${start.toISOString().split('T')[0]}/${end.toISOString().split('T')[0]}` +
-        `?adjusted=true&sort=asc&limit=300&apiKey=${process.env.POLYGON_API_KEY}`,
+        `?adjusted=true&sort=asc&limit=${years * 300}&apiKey=${process.env.POLYGON_API_KEY}`,
         { timeout: 8000 }
       );
       if (!res.data?.results?.length) return null;
-      const historyAscRaw = [...res.data.results].sort((a, b) => a.t - b.t);
-      const N = SCORING_PARAMS.INDICATOR_SESSIONS;
-      // an average is only reported when it has its full window
-      const average = n => (historyAscRaw.length >= n ? historyAscRaw.slice(-n).reduce((acc, d) => acc + d.c, 0) / n : null);
-      const sma200 = average(N.smaLong), sma50 = average(N.smaShort);
-      const rsiSeries = this._computeRollingRSI(historyAscRaw, N.rsi);
-      const historyAsc = historyAscRaw.map((d, i) => ({ c: d.c, v: d.v, t: d.t, rsi: rsiSeries[i] ?? null }));
-      const historyDesc   = [...historyAsc].reverse();
-      const todayRsi      = historyAsc[historyAsc.length - 1].rsi;
-      const currentVolume = historyDesc[0].v;
-      return { rsi: todayRsi, sma200, sma50, currentVolume, historyAsc, historyDesc };
+      return this.indicatorsFrom([...res.data.results].sort((a, b) => a.t - b.t));
     } catch (e) {
       logger.warn(`fetchTechnicals failed for ${symbol}: ${e.message}`);
       return null;
     }
+  }
+
+  /** Averages, RSI and history from ascending daily bars. */
+  indicatorsFrom(historyAscRaw) {
+    const N = SCORING_PARAMS.INDICATOR_SESSIONS;
+    // an average is only reported when it has its full window
+    const average = n => (historyAscRaw.length >= n ? historyAscRaw.slice(-n).reduce((acc, d) => acc + d.c, 0) / n : null);
+    const sma200 = average(N.smaLong), sma50 = average(N.smaShort);
+    const rsiSeries = this._computeRollingRSI(historyAscRaw, N.rsi);
+    const historyAsc = historyAscRaw.map((d, i) => ({ c: d.c, v: d.v, t: d.t, rsi: rsiSeries[i] ?? null }));
+    const historyDesc   = [...historyAsc].reverse();
+    const todayRsi      = historyAsc[historyAsc.length - 1].rsi;
+    const currentVolume = historyDesc[0].v;
+    return { rsi: todayRsi, sma200, sma50, currentVolume, historyAsc, historyDesc };
   }
 
   _computeRollingRSI(priceData, period = 14) {
@@ -684,9 +691,10 @@ class PriceAnalyzer {
       const gmPct = fundamentals.grossMargin ?? 0;
       // Moat GM range fixed: was 20-26% (every tech stock trivially maxed).
       // Now 30-80% range: LLY at 83% GM = 10, EME at 20% GM = 0. Meaningful.
-      const gmS   = Math.max(0, Math.min(10, (gmPct - 0.30) / 0.05));
-      const fcfConvS = Math.max(0, Math.min(10, (fundamentals.fcfConversion ?? 0.5) * 6.67));
-      const roicVsHurdleS = Math.max(0, Math.min(10, ((fundamentals.roic - 0.15) / 0.10) * 10));
+      const MO = SCORING_PARAMS.MOAT;
+      const gmS   = Math.max(0, Math.min(10, (gmPct - MO.grossMarginFloor) / MO.grossMarginStep));
+      const fcfConvS = Math.max(0, Math.min(10, (fundamentals.fcfConversion ?? 0.5) * MO.conversionScale));
+      const roicVsHurdleS = Math.max(0, Math.min(10, ((fundamentals.roic - MO.roicHurdle) / MO.roicRange) * 10));
 
       // SBC dilution penalty: uses _sbcAsFcfRatio = SBC/FCF computed in the SBC block above.
       // This is the direct ratio of SBC to true FCF (fcfYield × marketCap) — no extra arithmetic.
@@ -695,15 +703,15 @@ class PriceAnalyzer {
       let sbcPenalty = 0;
       const _sbcRatio = fundamentals._sbcAsFcfRatio ?? null;
       if (_sbcRatio != null) {
-        if (_sbcRatio > SCORING_PARAMS.SBC_HEAVY_THRESHOLD) sbcPenalty = 2.5;
-        else if (_sbcRatio > SCORING_PARAMS.SBC_WATCH_THRESHOLD) sbcPenalty = 1.0;
+        if (_sbcRatio > SCORING_PARAMS.SBC_HEAVY_THRESHOLD) sbcPenalty = MO.sbcHeavyPenalty;
+        else if (_sbcRatio > SCORING_PARAMS.SBC_WATCH_THRESHOLD) sbcPenalty = MO.sbcWatchPenalty;
       }
 
       const fcfYieldMoatAdj = fundamentals.fcfYield != null
-        ? (fundamentals.fcfYield < SCORING_PARAMS.MOAT_FCF_YIELD.low ? -1.0 : fundamentals.fcfYield > SCORING_PARAMS.MOAT_FCF_YIELD.high ? 1.0 : 0)
+        ? (fundamentals.fcfYield < SCORING_PARAMS.MOAT_FCF_YIELD.low ? -MO.yieldAdjustment : fundamentals.fcfYield > SCORING_PARAMS.MOAT_FCF_YIELD.high ? MO.yieldAdjustment : 0)
         : 0;
 
-      const rawMoat = (roicVsHurdleS * 0.30) + (gmS * 0.25) + (cagrS * 0.25) + (fcfConvS * 0.20);
+      const rawMoat = (roicVsHurdleS * MO.weights.hurdle) + (gmS * MO.weights.grossMargin) + (cagrS * MO.weights.growth) + (fcfConvS * MO.weights.conversion);
       fundamentals._moatScore = Math.max(0, Math.min(10,
         parseFloat((rawMoat - sbcPenalty + fcfYieldMoatAdj).toFixed(1))
       ));
@@ -775,8 +783,9 @@ class PriceAnalyzer {
     } else if (analyzedNews?.length > 0) {
       const avgSentiment  = analyzedNews.reduce((s, i) => s + i.sentiment.score, 0) / analyzedNews.length;
       const avgImportance = analyzedNews.reduce((s, i) => s + i.importance,      0) / analyzedNews.length;
-      newsScore = 5 + (avgSentiment * 4);
-      newsScore += avgSentiment > 0 ? (avgImportance / 10) : -(avgImportance / 10);
+      const NF = SCORING_PARAMS.NEWS_FORMULA;
+      newsScore = 5 + (avgSentiment * NF.sentimentScale);
+      newsScore += avgSentiment > 0 ? (avgImportance / NF.importanceDivisor) : -(avgImportance / NF.importanceDivisor);
       newsScore = Math.max(0, Math.min(10, newsScore));
     }
 
@@ -787,26 +796,16 @@ class PriceAnalyzer {
 
       // The buy floor filters token purchases.
       const effectiveBought = rawBought >= SCORING_PARAMS.INSIDER_MIN_BUY_USD ? bought : 0;
-      const clusterBonus    = cluster30d >= 3 ? 1.5 : cluster30d === 2 ? 0.5 : 0;
+      const IN = SCORING_PARAMS.INSIDER;
+      const clusterBonus = (IN.clusterBonus.find(([buyers]) => cluster30d >= buyers) || [0, 0])[1];
+      const overSell = IN.buyOverSell.find(([multiple]) => effectiveBought > sold * multiple);
 
-      // B2 FIX: sell-side branch ordering was broken.
-      // Old code: "sold > 0 && effectiveBought === 0" always fired first (score=3),
-      // making "sold > bought * 5" (score=2) unreachable — heavy selling was never penalised.
-      // Fix: distinguish heavy pure-selling (score=2) from normal pure-selling (score=3)
-      // within the same branch, then handle mixed buy/sell cases below.
-      if      (effectiveBought > 0 && sold === 0) insiderScore = Math.min(10, 9 + clusterBonus);
-      else if (effectiveBought > sold * 3)        insiderScore = Math.min(10, 8 + clusterBonus);
-      else if (effectiveBought > sold * 2)        insiderScore = Math.min(10, 7 + clusterBonus);
-      else if (effectiveBought > sold)            insiderScore = Math.min(10, 6 + clusterBonus);
-      else if (sold > 0 && effectiveBought === 0) {
-        // Pure selling — distinguish heavy (score=2) from normal (score=3)
-        // F09 FIX: use rawBought (not title-weighted bought) for this ratio check.
-        // Use absolute $500K threshold — rawBought*5 with rawBought≈0 always returned 2
-        insiderScore = sold > 500_000 ? 2 : 3;
-      }
-      else if (sold > bought * 2)                 insiderScore = 3;
-      else if (sold > bought)                     insiderScore = 4;
-      else                                        insiderScore = 5;
+      if      (effectiveBought > 0 && sold === 0)  insiderScore = Math.min(10, IN.buyOnlyScore + clusterBonus);
+      else if (overSell)                           insiderScore = Math.min(10, overSell[1] + clusterBonus);
+      else if (sold > 0 && effectiveBought === 0)  insiderScore = sold > IN.heavySellUsd ? IN.heavySellScore : IN.sellScore;
+      else if (sold > bought * IN.netSellMultiple) insiderScore = IN.netSellMultipleScore;
+      else if (sold > bought)                      insiderScore = IN.netSellScore;
+      else                                         insiderScore = IN.neutralScore;
     }
 
     // ── 8-K / 6-K material event adjustment ────────────────────────────────────
@@ -1266,6 +1265,16 @@ function writeRangeSummary(rows) {
   catch (e) { logger.warn(`Could not write the run summary: ${e.message}`); }
 }
 
+/** VIX and 10-year yield. An empty list makes the detector report that trigger as untested, never as calm. */
+async function fetchFred(seriesId) {
+  if (!process.env.FRED_API_KEY) return [];
+  try {
+    const from = new Date(Date.now() - PARAMS.shock.historyYears * 365 * 86400000).toISOString().slice(0, 10);
+    const res = await axios.get(`https://api.stlouisfed.org/fred/series/observations?series_id=${seriesId}&observation_start=${from}&file_type=json&api_key=${process.env.FRED_API_KEY}`, { timeout: 8000 });
+    return (res.data?.observations || []).map(o => ({ date: o.date, value: Number(o.value) })).filter(o => o.value > 0);
+  } catch (e) { logger.warn(`  FRED ${seriesId} unavailable: ${sanitizeMsg(e.message)}`); return []; }
+}
+
 /** Which stocks lack the data for a verdict, and why. */
 function writeGateSummary(rows) {
   if (!rows.length) return;
@@ -1333,7 +1342,7 @@ async function updateMarketData() {
     }
 
     logger.info('\n→ Fetching SPY benchmark...');
-    const spyTechnicals = await analyzer.fetchTechnicals('SPY');
+    const spyTechnicals = await analyzer.fetchTechnicals('SPY', PARAMS.shock.historyYears);
     if (!spyTechnicals) { logger.error('SPY fetch failed. Aborting.'); process.exit(1); }
 
     // BUG-002 FIX: compute21dReturn now returns null for insufficient history.
@@ -1346,6 +1355,10 @@ async function updateMarketData() {
       process.exit(1);
     }
     const spyPrice     = spyTechnicals.historyDesc[0].c;
+    const run = await createStore(supabase).startRun('daily-update');
+    const vixSeries = await fetchFred(PARAMS.shock.fredSeries.vix);
+    const tenYearSeries = await fetchFred(PARAMS.shock.fredSeries.tenYear);
+    const spySeries = shockRules.toSeries(spyTechnicals.historyAsc);
 
     const spy21dSlice = spyTechnicals.historyAsc.slice(-21);
     let _spyPeak = spy21dSlice[0]?.c || 1;
@@ -1554,10 +1567,40 @@ async function updateMarketData() {
         const thesisReview = ['3.01', '4.02'].includes(recent8K?.item) ? recent8K.item : null;
         if (PARAMS.switches.eightKRules && recent8K?.item === '3.01') recent8K = { ...recent8K, hint: 'negative' };
 
+        // ── Market or single-stock shock ────────────────────────────────────────
+        let reportDates = [];
+        try {
+          const raw = await (await getRedisClient())?.get(`earnings_surprise_${stock.symbol}`);
+          reportDates = (JSON.parse(raw || '{}').quarters || []).map(q => q.date).filter(Boolean);
+        } catch (_) { /* the catalyst label is optional */ }
+        const shock = detectShock({
+          asOf: TODAY, spy: spySeries, vix: vixSeries, dgs10: tenYearSeries, stock: shockRules.toSeries(technicals.historyAsc), reportDates,
+          filingDates: Number.isFinite(recent8K?.daysOld) ? [new Date(Date.parse(TODAY) - Math.floor(recent8K.daysOld) * 86400000).toISOString().slice(0, 10)] : [],
+        });
+        if (shock.active) {
+          logger.warn(`  🌊 ${shock.type} shock from ${shock.startDate} (${shock.catalyst})${PARAMS.switches.shockRules ? '' : ': recorded only, shockRules is off'}`);
+          run.require(await history.saveShock(supabase, stock.symbol, shock, PARAMS.paramsVersion), `shock ${stock.symbol}`);
+        }
+        const inShock = PARAMS.switches.shockRules && shock.active;
+        let scorePrice = priceData, scoreTechnicals = technicals, scoreNews = intradayNewsScore, rawYield = null;
+        if (inShock) {
+          rawYield = fundamentals?.fcfYield ?? null;
+          fundamentals = shockRules.atMedianPrice(fundamentals, priceData.price, technicals.historyAsc);
+          const clipped = shockRules.clipBars(technicals.historyAsc, shock.startDate);
+          if (clipped) {
+            scoreTechnicals = analyzer.indicatorsFrom(clipped);
+            scorePrice = { ...priceData, price: clipped[clipped.length - 1].c };
+          }
+          const { data: newsRows } = await supabase.from('daily_metrics').select('news_score, date').eq('symbol', stock.symbol)
+            .lt('date', shock.startDate).order('date', { ascending: false }).limit(1);
+          scoreNews = shockRules.carriedNews(newsRows, shock.startDate, technicals.historyAsc.filter(b => new Date(b.t).toISOString().slice(0, 10) >= shock.startDate).length);
+        }
+        const shockState = { ...shock, applied: inShock, rawFcfYield: rawYield };
+
         const scoreObj = analyzer.calculateScore(
-          priceData, fundamentals, technicals,
+          scorePrice, fundamentals, scoreTechnicals,
           ratings, null, insiderData, capexException,
-          intradayNewsScore,
+          scoreNews,
           instrumentIsETF,
           instrumentIsETF ? (profileExpenseRatio ?? null) : null,
           recent8K
@@ -1777,6 +1820,13 @@ async function updateMarketData() {
           if (addSignal && history252d.length >= _w2Days && !earningsCtx.blockAdds && !['TRIM_25', 'SELL', 'WATCH', 'REDUCE', 'IDIOSYNCRATIC_DECAY', 'SPRING_CANDIDATE', 'SPRING_CONFIRMED'].includes(action)) action = 'ADD';
         }
 
+        if (inShock && !scoreObj._8kCriticalOverride && shockRules.holdAction(action) !== action) {
+          logger.warn(`  🌊 ${action} held until the shock window closes`);
+          shockState.held = action;
+          action = shockRules.holdAction(action);
+          addSignal = false; springSignal = false; springDays = 0;
+        }
+
         if (scoreObj._8kCriticalOverride) {
           action = 'SELL';
           logger.warn(`  🚨 CRITICAL 8-K OVERRIDE: action forced to SELL (${recent8K?.label})`);
@@ -1804,6 +1854,14 @@ async function updateMarketData() {
         logger.info(`  📈 Cascade: W1=${w1} W2=${w2} W3=${w3} W4=${w4} | Spring: ${springDays}d`);
 
         await writeSupabaseDailyMetrics(stock.symbol, scoreObj, priceData ?? (stock.current_price > 0 ? { price: stock.current_price } : null), technicals, spyPrice, action);
+        run.require(await history.savePriceHistory(supabase, stock.symbol, technicals.historyAsc), `prices ${stock.symbol}`);
+        if (stock.signal !== action) {   // one prediction each time the verdict changes
+          run.require(await history.savePrediction(supabase, {
+            symbol: stock.symbol, as_of: `${TODAY}T00:00:00Z`, model_version: process.env.GITHUB_SHA || 'local', params_version: PARAMS.paramsVersion,
+            payload: { from: stock.signal ?? null, to: action, price: priceData.price, score: scoreObj.total, coverage: scoreObj.coverage, missing: scoreObj.missing,
+              parts: { fund: scoreObj.fund, tech: scoreObj.tech, rating: scoreObj.rating, news: scoreObj.news, insider: scoreObj.insider }, shock: shock.active ? shock.type : null },
+          }), `prediction ${stock.symbol}`);
+        }
         await writeSupabaseRegimeFlags({ symbol: stock.symbol, w1, w2, w3, w4, beta, excessReturn, regimeStatus: noiseDecay, action, springDays, capexException, qualityScore: scoreObj.fund, rsi: technicals?.rsi ?? null });
 
         if (!instrumentIsETF) {
@@ -1850,6 +1908,7 @@ async function updateMarketData() {
           w1_signal:       w1,
           w2_confirmed:    w2,
           score_gate:      scoreGate,
+          shock:           shockState,
           thesis_review:   thesisReview,
           cascade_status:  cascadeState,   // which warning windows have enough history (UNAVAILABLE is not a clear)
           moat_score:          moatScore,
@@ -1930,6 +1989,10 @@ async function updateMarketData() {
     logger.info('\n╔════════════════════════════════════════════════════════════╗');
     logger.info('║           EOD REGIME AUDIT COMPLETED                       ║');
     logger.info('╚════════════════════════════════════════════════════════════╝');
+
+    const finished = await run.finish();
+
+    if (finished.status !== 'COMPLETE') runIssues.push(`run record incomplete: ${finished.problems.join('; ')}`);
 
     writeGateSummary(gateRows);
 

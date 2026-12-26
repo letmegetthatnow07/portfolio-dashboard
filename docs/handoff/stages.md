@@ -4,7 +4,7 @@
 |---|---|---|
 | 0 | tests, maintenance, migrate and backup workflows; supabase/migrations/; contracts.js, evidence-store.js, provider.js, shock.js; docs/formulas/; params.json and its loaders; package*.json; run-all.js, wiring.test.js | none |
 | 1 | multibagger.js, multibagger-screen.js, mb-store.js, earnings-context.js, industry.js, their tests, config/thesis-rules.json | 0 |
-| 2 | daily-update.js, news-update.js, quant-engine.js, returns.js, cascade-status.js, validateAndNormalize.js, advancedNewsAnalyzer.js, earnings-event.js, redis-check.js, daily-update.yml | 0 |
+| 2 | daily-update.js, news-update.js, quant-engine.js, returns.js, cascade-status.js, layer1-gate.js, shock-rules.js, history-writer.js, validateAndNormalize.js, advancedNewsAnalyzer.js, earnings-event.js, redis-check.js, daily-update.yml | 0 |
 | 3 | backend/lib/sec/, ingest-sec.js, sec-ingest.yml | 0 |
 | 4a, 4b | earnings transcripts | 0; 4b after 4a |
 | 5 | backend/lib/analytics/, generate-correlation.js, analytics.yml | 0 |
@@ -22,3 +22,5 @@
 5. Never upload a file copied from an older ZIP than the branch: it silently replaces newer work.
 6. Tests are cumulative. A test is never removed or weakened to make a merge pass.
 7. Feature switches stay off until their acceptance tests pass.
+8. A branch that stays open for long merges main into itself after each upload to main. This changes the branch only.
+9. New code and test files are named for what they do, not for a stage number.

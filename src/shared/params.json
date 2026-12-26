@@ -199,7 +199,12 @@
     "windowSessions": 5,
     "maxSessions": 10,
     "maxSessionsRepeat": 15,
-    "lookbackSessions": 40
+    "lookbackSessions": 40,
+    "clipSdMultiple": 4,
+    "medianPriceSessions": 20,
+    "newsCarrySessions": 5,
+    "historyYears": 2,
+    "fredSeries": {"vix": "VIXCLS", "tenYear": "DGS10"}
   },
   "providers": {
     "sec": {
@@ -262,6 +267,9 @@
     "RSI_SCORES": {"below": [[25, 10], [40, 9], [55, 7]], "upTo": [[70, 10], [80, 6]], "above": 2},
     "ETF_EXPENSE_PENALTY": [[0.1, 0], [0.25, 0.2], [0.5, 0.5], [0.75, 0.8]],
     "ETF_EXPENSE_PENALTY_MAX": 1.2,
-    "INDICATOR_SESSIONS": {"smaLong": 200, "smaShort": 50, "rsi": 14}
+    "INDICATOR_SESSIONS": {"smaLong": 200, "smaShort": 50, "rsi": 14},
+    "INSIDER": {"clusterBonus": [[3, 1.5], [2, 0.5]], "buyOnlyScore": 9, "buyOverSell": [[3, 8], [2, 7], [1, 6]], "heavySellUsd": 500000, "heavySellScore": 2, "sellScore": 3, "netSellMultiple": 2, "netSellMultipleScore": 3, "netSellScore": 4, "neutralScore": 5},
+    "NEWS_FORMULA": {"sentimentScale": 4, "importanceDivisor": 10},
+    "MOAT": {"weights": {"hurdle": 0.3, "grossMargin": 0.25, "growth": 0.25, "conversion": 0.2}, "grossMarginFloor": 0.3, "grossMarginStep": 0.05, "conversionScale": 6.67, "roicHurdle": 0.15, "roicRange": 0.1, "sbcHeavyPenalty": 2.5, "sbcWatchPenalty": 1.0, "yieldAdjustment": 1.0}
   }
 }
