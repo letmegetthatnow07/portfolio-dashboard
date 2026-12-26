@@ -99,6 +99,7 @@ jobs:
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
           FINNHUB_API_KEY:      ${{ secrets.FINNHUB_API_KEY }}
           POLYGON_API_KEY:      ${{ secrets.POLYGON_API_KEY }}
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
           FORCE_RUN: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
         run: npm run earnings-event
 
@@ -112,6 +113,7 @@ jobs:
           NEWSDATA_API_KEY:     ${{ secrets.NEWSDATA_API_KEY }}
           FMP_API_KEY:          ${{ secrets.FMP_API_KEY }}
           POLYGON_API_KEY:      ${{ secrets.POLYGON_API_KEY }}
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
           SEC_API_KEY:          ${{ secrets.SEC_API_KEY }}
           SUPABASE_URL:         ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
@@ -139,6 +141,7 @@ jobs:
           FINNHUB_API_KEY:       ${{ secrets.FINNHUB_API_KEY }}
           FMP_API_KEY:           ${{ secrets.FMP_API_KEY }}
           POLYGON_API_KEY:       ${{ secrets.POLYGON_API_KEY }}
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
           SUPABASE_URL:          ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY:  ${{ secrets.SUPABASE_SERVICE_KEY }}
           WATCHLIST_MAX_PER_RUN: '60'
@@ -267,6 +270,7 @@ jobs:
           FINNHUB_API_KEY:       ${{ secrets.FINNHUB_API_KEY }}
           FMP_API_KEY:           ${{ secrets.FMP_API_KEY }}
           POLYGON_API_KEY:       ${{ secrets.POLYGON_API_KEY }}
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
           SUPABASE_URL:          ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY:  ${{ secrets.SUPABASE_SERVICE_KEY }}
           WATCHLIST_MAX_PER_RUN: '60'
