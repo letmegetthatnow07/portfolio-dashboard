@@ -19,8 +19,16 @@
 ## Shared files touched
 src/shared/params.json (add.qualityObservations, cascade.w3Days, cascade.w4Days); backend/tests/wiring.test.js (one ADD fixture line); backend/package.json (one script removed); Node version in backup, evidence-report, formula-drift, maintenance and tests workflows.
 
-## Not built (part B)
-Missing-input rules and coverage gate, 3-year growth only, SMA/RSI/52-week minimums, FCF/debt states, remaining numbers in daily-update.js moved to params.json, price_history and predictions, provider.js routing, shock handling, exitRuleV2, eightKRules, @formula tags, AI-perturbation test.
+## Part B
+- layer1-gate.js decides whether a verdict is trustworthy. switches.strictInputs (default OFF) holds the rating, writes no history and shows INSUFFICIENT_DATA. While OFF, the run summary lists what would be held.
+- Live now: negative equity scores 2 even with net cash; free cash flow keeps its sign (negative yield is real); SMA200, SMA50 and RSI need their full window.
+- Fund weights, revenue blend, debt, trend, RSI, ETF expense and indicator lengths moved to params.layer1. 30,000 complete-data cases gave identical scores before and after (negative equity excluded).
+- switches.eightKRules (OFF): 3.01 asks for review instead of forcing zero. thesis_review is stored for 3.01 and 4.02.
+- New fields for Stages 8 and 9: score_gate {definitive, held, reasons, coverage}, thesis_review.
+- Also changed, not owned by any stage: backend/lib/range-score.js (reads the same params).
+
+## Still open in Stage 2
+Shock handling; price_history and predictions; provider.js routing; exitRuleV2 (needs Stage 3 facts); insider, news and moat numbers still in code; FCF conversion 0.5 default; exactly-zero growth is treated as absent; @formula tags; AI-perturbation test.
 
 ## Found for Stage 9
 The dashboard compares momentum_label with STRONG_UP/UP/DOWN/STRONG_DOWN; the engine writes STRONG/POSITIVE/NEUTRAL/NEGATIVE/WEAK.

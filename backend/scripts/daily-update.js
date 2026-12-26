@@ -36,6 +36,7 @@ const { secGet, getCik } = require('../lib/shared/sec');
 const { sessionStatus, sessionDate } = require('../lib/market-calendar');
 const { createStore } = require('../lib/evidence-store');
 const { cascadeStatus } = require('../lib/cascade-status');
+const { inputGate } = require('../lib/layer1-gate');
 
 const { createClient: createRedisClient }    = require('redis');
 const { createClient: createSupabaseClient } = require('@supabase/supabase-js');
@@ -46,6 +47,7 @@ const SLEEP_BETWEEN_STOCKS_MS = 15000;
 const TODAY = sessionDate();   // New York session date
 const runIssues = [];   // problems collected for the end-of-run report
 const cashRows = [];    // score with and without SEC cash flow
+const gateRows = [];
 const rangeRows = [];   // side-by-side verdicts, printed in the run summary
 let saveFailures = 0;   // Redis saves that failed: the run must NOT look successful if scores were calculated but not stored
 
@@ -276,8 +278,12 @@ class PriceAnalyzer {
         const grossMargin   = (m.grossMarginTTM || m.grossMarginAnnual || 0) / 100;
         const _fcfRev = m.revenueTTM || m.revenueAnnual || 0;
         // Real free-cash-flow margin only. Operating margin is NOT free cash flow, so it is never used as a stand-in.
-        const _fcfPct = typeof m.freeCashFlowMarginTTM === 'number' ? m.freeCashFlowMarginTTM / 100
-          : (m.operatingCashFlowTTM > 0 && typeof m.capitalExpendituresTTM === 'number' && _fcfRev > 0 ? (m.operatingCashFlowTTM + m.capitalExpendituresTTM) / _fcfRev : null);   // unknown capex is not zero
+        // Providers report capex with either sign, so it is always subtracted as a size. Negative results stay negative.
+        const _n = v => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+        const _ocf = _n(m.operatingCashFlowTTM), _capex = _n(m.capitalExpendituresTTM);
+        const _fcfFromFlows = _ocf != null && _capex != null ? _ocf - Math.abs(_capex) : null;
+        const _fcfPct = _n(m.freeCashFlowMarginTTM) != null ? m.freeCashFlowMarginTTM / 100
+          : (_fcfFromFlows != null && _fcfRev > 0 ? _fcfFromFlows / _fcfRev : null);
         const fcfMarginKnown = _fcfPct != null;
         const fcfMarginRaw  = fcfMarginKnown ? _fcfPct : 0;
         const opMarginRaw   = (m.operatingMarginTTM || 0) / 100;
@@ -285,22 +291,11 @@ class PriceAnalyzer {
 
         const marketCap = m.marketCapitalization || 0;
 
-        // FCF YIELD FIX: freeCashFlowTTM is frequently null/0 in Finnhub.
-        // Multiple fallback paths to avoid showing 0.00% yield for healthy companies.
-        // Path 1: Direct TTM FCF from Finnhub (most accurate)
-        const fcfTTM_direct = m.freeCashFlowTTM > 0 ? m.freeCashFlowTTM : null;
-        const ocfTTM  = m.operatingCashFlowTTM  || 0;
-        const capexTTM = m.capitalExpendituresTTM || 0;
-        const fcfTTM_ocf = ocfTTM > 0 ? (ocfTTM + capexTTM) : null;
-        const revTTM  = m.revenueTTM || m.revenueAnnual || 0;
-        const fcfTTM_margin = (fcfMarginRaw > 0 && revTTM > 0) ? (fcfMarginRaw * revTTM) : null;
-        const fcfTTM = fcfTTM_direct
-                    ?? (fcfTTM_ocf != null && fcfTTM_ocf > 0 ? fcfTTM_ocf : null)
-                    ?? (fcfTTM_margin != null && fcfTTM_margin > 0 ? fcfTTM_margin : null)
-                    ?? 0;
-        // FCF Yield: >5% = attractive, <1% = expensive relative to cash generation
-        // Return null (not 0) when we genuinely don't have data — prevents false 0.00% display
-        const fcfYield = marketCap > 0 && fcfTTM > 0 ? (fcfTTM / marketCap) : null;
+        // Free cash flow amount: reported figure (the provider sends 0 when it has none), else the two flows, else margin x revenue.
+        // A negative amount is real and gives a negative yield; unknown stays null.
+        const fcfTTM = _n(m.freeCashFlowTTM) ? m.freeCashFlowTTM
+                     : _fcfFromFlows ?? (_fcfPct != null && _fcfRev > 0 ? _fcfPct * _fcfRev : null);
+        const fcfYield = marketCap > 0 && fcfTTM != null ? fcfTTM / marketCap : null;
 
         // EV/FCF: EV = market cap + net debt. Net debt = total debt - cash.
         // Finnhub provides totalDebtAnnual and cashAndEquivalentsAnnual in millions
@@ -421,12 +416,12 @@ class PriceAnalyzer {
       );
       if (!res.data?.results?.length) return null;
       const historyAscRaw = [...res.data.results].sort((a, b) => a.t - b.t);
-      const period200 = Math.min(200, historyAscRaw.length);
-      const period50  = Math.min(50,  historyAscRaw.length);
-      const sma200    = historyAscRaw.slice(-period200).reduce((acc, d) => acc + d.c, 0) / period200;
-      const sma50     = historyAscRaw.slice(-period50 ).reduce((acc, d) => acc + d.c, 0) / period50;
-      const rsiSeries = this._computeRollingRSI(historyAscRaw, 14);
-      const historyAsc = historyAscRaw.map((d, i) => ({ c: d.c, v: d.v, t: d.t, rsi: rsiSeries[i] ?? 50 }));
+      const N = SCORING_PARAMS.INDICATOR_SESSIONS;
+      // an average is only reported when it has its full window
+      const average = n => (historyAscRaw.length >= n ? historyAscRaw.slice(-n).reduce((acc, d) => acc + d.c, 0) / n : null);
+      const sma200 = average(N.smaLong), sma50 = average(N.smaShort);
+      const rsiSeries = this._computeRollingRSI(historyAscRaw, N.rsi);
+      const historyAsc = historyAscRaw.map((d, i) => ({ c: d.c, v: d.v, t: d.t, rsi: rsiSeries[i] ?? null }));
       const historyDesc   = [...historyAsc].reverse();
       const todayRsi      = historyAsc[historyAsc.length - 1].rsi;
       const currentVolume = historyDesc[0].v;
@@ -621,23 +616,16 @@ class PriceAnalyzer {
       if (fundamentals.fcfMarginKnown === false) fcfS = 5;   // cash-flow data missing: neutral, never a guess
 
       // ── Debt/Equity ───────────────────────────────────────────────────────
-      // W7 FIX: Negative D/E has two distinct meanings:
-      //   (A) Net cash: cash > total debt → genuinely good → score 10
-      //   (B) Negative equity: liabilities > assets → financial distress → score 2
-      // The old code gave score=10 for BOTH, masking real distress signals.
+      // Negative equity is its own state: liabilities exceed assets. Holding cash does not turn it into "no debt".
       let deS;
       if (fundamentals.debtToEquity == null) {
         deS = 5;                       // missing, not zero debt: neutral for this component only, and listed in score_breakdown.missing
         _missing.push('debt_equity');
       } else if (fundamentals.debtToEquity < 0) {
-        const _cashM = fundamentals._raw?.cashM      ?? 0;
-        const _debtM = fundamentals._raw?.totalDebtM ?? 0;
-        const _isNetCash   = _cashM > _debtM && _cashM > 0;
-        const _isNegEquity = !_isNetCash && _debtM > 0;
-        deS = _isNetCash   ? 10 : _isNegEquity ? 2 : 5;
-        if (_isNegEquity) logger.warn(`  ⚠️ NEGATIVE EQUITY: D/E=${fundamentals.debtToEquity.toFixed(2)} — distress signal, not net cash`);
+        deS = SCORING_PARAMS.NEGATIVE_EQUITY_SCORE;
+        logger.warn(`  ⚠️ NEGATIVE EQUITY: D/E=${fundamentals.debtToEquity.toFixed(2)}`);
       } else {
-        deS = Math.max(0, Math.min(10, 10 - ((fundamentals.debtToEquity / 2.0) * 10)));
+        deS = Math.max(0, Math.min(10, 10 - ((fundamentals.debtToEquity / SCORING_PARAMS.DEBT_EQUITY_ZERO_SCORE_AT) * 10)));
       }
 
       // ── FCF Yield — computed for display only, NOT in composite ──────────
@@ -659,7 +647,7 @@ class PriceAnalyzer {
       const cagrS = Math.max(0, Math.min(10, SCORING_PARAMS.REV_GROWTH_NEUTRAL_SCORE + (cagr / SCORING_PARAMS.REV_GROWTH_DIVISOR)));
       let revGS;
       if (cagr !== 0 && yoy !== 0) {
-        revGS = (yoyS * 0.40) + (cagrS * 0.60);
+        revGS = (yoyS * SCORING_PARAMS.REV_BLEND.yoy) + (cagrS * SCORING_PARAMS.REV_BLEND.cagr);
       } else if (cagr !== 0) {
         revGS = cagrS;
       } else {
@@ -667,8 +655,9 @@ class PriceAnalyzer {
       }
       // F-004 FIX: threshold lowered from 0.10 to 0.05. A 9.9% CAGR accelerating to 20% YoY
       // is a genuine compounder signal, not a recovery bounce. Only cap truly low-CAGR (<5%) stocks.
-      if (cagr !== 0 && yoy !== 0 && yoy > cagr * 1.5 && cagr < 0.05) {
-        revGS = Math.min(revGS, 6.5);
+      const LB = SCORING_PARAMS.LOW_BASE;
+      if (cagr !== 0 && yoy !== 0 && yoy > cagr * LB.multiple && cagr < LB.cagrBelow) {
+        revGS = Math.min(revGS, LB.cap);
       }
 
       if (capexException) fcfS = Math.min(10, fcfS + SCORING_PARAMS.CAPEX_FCF_BONUS);
@@ -680,13 +669,9 @@ class PriceAnalyzer {
         !_atCyclicalPeak
       );
 
-      if (_isHypergrowth) {
-        fundScore = (revGS * 0.55) + (fcfS * 0.15) + (roicS * 0.15) + (deS * 0.15);
-        fundamentals._hypergrowthMode = true;
-      } else {
-        fundScore = (roicS * 0.40) + (fcfS * 0.30) + (deS * 0.20) + (revGS * 0.10);
-        fundamentals._hypergrowthMode = false;
-      }
+      const FW = SCORING_PARAMS.FUND_WEIGHTS[_isHypergrowth ? 'hypergrowth' : 'standard'];
+      fundScore = (roicS * FW.roic) + (fcfS * FW.fcf) + (deS * FW.debt) + (revGS * FW.growth);
+      fundamentals._hypergrowthMode = _isHypergrowth;
 
       if (_atCyclicalPeak) {
         fundScore = Math.min(fundScore, SCORING_PARAMS.CYCLICAL_PEAK_SCORE_CAP);
@@ -727,7 +712,7 @@ class PriceAnalyzer {
       // For a compounder, moat durability IS the primary long-term thesis signal.
       const _preMoatFundScore = fundScore;
       fundScore = Math.max(0, Math.min(10,
-        parseFloat((_preMoatFundScore * 0.80 + fundamentals._moatScore * 0.20).toFixed(2))
+        parseFloat((_preMoatFundScore * (1 - SCORING_PARAMS.MOAT_BLEND) + fundamentals._moatScore * SCORING_PARAMS.MOAT_BLEND).toFixed(2))
       ));
 
       // Valuation adjuster (FCF yield modifier) — F-004-ZA.
@@ -749,33 +734,16 @@ class PriceAnalyzer {
     if (technicals && priceData?.price) {
       const price = priceData.price;
 
-      let trend200S = 5;
-      if (technicals.sma200 > 0) {
-        const diff200 = (price - technicals.sma200) / technicals.sma200;
-        trend200S = Math.max(0, Math.min(10, 5 + ((diff200 / 0.05) * 5)));
-      }
+      const T = SCORING_PARAMS.TREND;
+      const trend = (sma, fullMove) => (sma > 0 ? Math.max(0, Math.min(10, 5 + ((((price - sma) / sma) / fullMove) * 5))) : 5);
+      const trendS = (trend(technicals.sma200, T.fullMove200) * T.weight200) + (trend(technicals.sma50, T.fullMove50) * T.weight50);
 
-      let trend50S = 5;
-      if (technicals.sma50 > 0) {
-        const diff50 = (price - technicals.sma50) / technicals.sma50;
-        trend50S = Math.max(0, Math.min(10, 5 + ((diff50 / 0.04) * 5)));
-      }
+      // Buy-the-dip reading: deep oversold scores as high as a healthy uptrend, overbought is penalised.
+      const rsi = technicals.rsi, R = SCORING_PARAMS.RSI_SCORES;
+      let rsiS = 5;                    // no RSI: neutral, and the component is listed as missing
+      if (Number.isFinite(rsi)) rsiS = (R.below.find(([x]) => rsi < x) || R.upTo.find(([x]) => rsi <= x) || [null, R.above])[1];
 
-      const trendS = (trend200S * 0.60) + (trend50S * 0.40);
-
-      // RSI recalibrated for buy-the-dip compounder (Indian investor).
-      // Old: 45-65 → 10, oversold <35 → 8 (lower!) — backwards for "buy when cheap".
-      // New: deep oversold scores AS HIGH as healthy uptrend. Overbought penalised.
-      const rsi = technicals.rsi;
-      let rsiS = 5;
-      if      (rsi < 25)               rsiS = 10;
-      else if (rsi >= 25 && rsi < 40)  rsiS = 9;
-      else if (rsi >= 40 && rsi < 55)  rsiS = 7;
-      else if (rsi >= 55 && rsi <= 70) rsiS = 10;
-      else if (rsi > 70 && rsi <= 80)  rsiS = 6;
-      else if (rsi > 80)               rsiS = 2;
-
-      techScore = (trendS * 0.50) + (rsiS * 0.50);
+      techScore = (trendS * T.shareOfTechnical) + (rsiS * (1 - T.shareOfTechnical));
     }
 
     if (ratings) {
@@ -864,7 +832,7 @@ class PriceAnalyzer {
     const _hasNewsInput = newsScoreOverride !== null && newsScoreOverride !== undefined && !Number.isNaN(newsScoreOverride);
     const _present = {
       fund:    !isETF && !!fundamentals,
-      tech:    !!(technicals && priceData?.price),
+      tech:    !!(priceData?.price && technicals && technicals.sma200 > 0 && technicals.sma50 > 0 && Number.isFinite(technicals.rsi)),
       rating:  !!ratings && ((ratings.strongBuy || 0) + (ratings.buy || 0) + (ratings.hold || 0) + (ratings.sell || 0) + (ratings.strongSell || 0)) > 0,
       news:    _hasNewsInput || (analyzedNews?.length > 0),
       insider: !!insiderData,
@@ -884,11 +852,7 @@ class PriceAnalyzer {
       finalScore = applyWeights(profile, { fund: fundScore, tech: techScore, news: newsScore, rating: ratingScore, insider: insiderScore });
       const er = typeof expenseRatio === 'number' ? expenseRatio : null;
       if (er != null) {
-        const erPenalty = er < 0.10 ? 0.0
-                        : er < 0.25 ? 0.2
-                        : er < 0.50 ? 0.5
-                        : er < 0.75 ? 0.8
-                        : 1.2;
+        const erPenalty = (SCORING_PARAMS.ETF_EXPENSE_PENALTY.find(([below]) => er < below) || [0, SCORING_PARAMS.ETF_EXPENSE_PENALTY_MAX])[1];
         finalScore = Math.max(0, finalScore - erPenalty);
       }
     } else {
@@ -1302,6 +1266,17 @@ function writeRangeSummary(rows) {
   catch (e) { logger.warn(`Could not write the run summary: ${e.message}`); }
 }
 
+/** Which stocks lack the data for a verdict, and why. */
+function writeGateSummary(rows) {
+  if (!rows.length) return;
+  const table = [`### Not enough data for a verdict (strict rule is ${PARAMS.switches.strictInputs ? 'ON: these were held' : 'OFF: these were still rated'})`, '',
+    '| Stock | Score | Could be | Data % | Why |', '|---|---|---|---|---|',
+    ...rows.map(r => `| ${r.symbol} | ${r.total.toFixed(2)} | ${r.lo} to ${r.hi} | ${Math.round(100 * r.coverage)} | ${r.reasons.join('; ')} |`)].join('\n');
+  logger.info(`\n${table}`);
+  try { if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${table}\n\n`); }
+  catch (e) { logger.warn(`Could not write the run summary: ${e.message}`); }
+}
+
 /** Before-and-after for the SEC cash-flow fix. */
 function writeCashSummary(rows) {
   if (!rows.length) return;
@@ -1575,6 +1550,10 @@ async function updateMarketData() {
           : PARAMS.switches.secCashFlow ? { ...providerFundamentals, _earningsQualityFlag: earningsQualityFlag }
           : { ...require('../lib/range-score').withSecCash(fundamentals, secCash) };
 
+        // eightKRules: a delisting notice (3.01) asks for a review and no longer forces the score to zero.
+        const thesisReview = ['3.01', '4.02'].includes(recent8K?.item) ? recent8K.item : null;
+        if (PARAMS.switches.eightKRules && recent8K?.item === '3.01') recent8K = { ...recent8K, hint: 'negative' };
+
         const scoreObj = analyzer.calculateScore(
           priceData, fundamentals, technicals,
           ratings, null, insiderData, capexException,
@@ -1668,6 +1647,22 @@ async function updateMarketData() {
           } catch (e) {
             logger.warn(`  Range check failed for ${stock.symbol}: ${e.message} (scores unaffected)`);
           }
+        }
+
+        // ── Is there enough data for a verdict? (before fcfMargin is overwritten below) ──
+        const gate = inputGate({ isETF: instrumentIsETF, fundamentals, scoreObj, marketRegime });
+        const scoreGate = { definitive: gate.definitive, held: PARAMS.switches.strictInputs && !gate.definitive, reasons: gate.reasons, coverage: gate.coverage };
+        if (!gate.definitive) gateRows.push({ symbol: stock.symbol, total: scoreObj.total, ...gate });
+        if (scoreGate.held) {
+          // Keep the last good score and write no history: an incomplete day must not feed the warning windows.
+          logger.warn(`  ⛔ ${stock.symbol}: no verdict (${gate.reasons.join('; ')})`);
+          await storage.updateStock(stock.symbol, {
+            current_price: priceData.price, change_percent: priceData.changePercent,
+            signal: 'INSUFFICIENT_DATA', composite_signal: 'INSUFFICIENT_DATA', add_signal: false, spring_confirmed: false,
+            score_gate: scoreGate, thesis_review: thesisReview,
+          });
+          await sleep(SLEEP_BETWEEN_STOCKS_MS);
+          continue;
         }
 
         // B5 FIX: Capture raw GAAP FCF margin BEFORE mutating fundamentals.fcfMargin.
@@ -1854,6 +1849,8 @@ async function updateMarketData() {
           spring_days:     springDays,
           w1_signal:       w1,
           w2_confirmed:    w2,
+          score_gate:      scoreGate,
+          thesis_review:   thesisReview,
           cascade_status:  cascadeState,   // which warning windows have enough history (UNAVAILABLE is not a clear)
           moat_score:          moatScore,
           fcf_yield:           fcfYield != null ? parseFloat(fcfYield.toFixed(4)) : null,
@@ -1933,6 +1930,8 @@ async function updateMarketData() {
     logger.info('\n╔════════════════════════════════════════════════════════════╗');
     logger.info('║           EOD REGIME AUDIT COMPLETED                       ║');
     logger.info('╚════════════════════════════════════════════════════════════╝');
+
+    writeGateSummary(gateRows);
 
     writeRangeSummary(rangeRows);
     writeCashSummary(cashRows);

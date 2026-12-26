@@ -56,19 +56,14 @@ function fundPart(f, { capex, sbcMillions }, P) {
   if (!hCapex) fcfS = hull(fcfS, bonus(fcfS)); else if (capex.capexException) fcfS = bonus(fcfS);
 
   let deS = UNKNOWN;
-  if (hDe) {
-    if (f.debtToEquity < 0) {
-      const cash = f._raw?.cashM ?? 0, debt = f._raw?.totalDebtM ?? 0, netCash = cash > debt && cash > 0;
-      deS = known(netCash ? 10 : debt > 0 ? 2 : 5);
-    } else deS = known(c(10 - (f.debtToEquity / 2.0) * 10));
-  }
+  if (hDe) deS = known(f.debtToEquity < 0 ? P.NEGATIVE_EQUITY_SCORE : c(10 - (f.debtToEquity / P.DEBT_EQUITY_ZERO_SCORE_AT) * 10));
 
   const growthS = g => c(P.REV_GROWTH_NEUTRAL_SCORE + g / P.REV_GROWTH_DIVISOR);
   const cagrS = h3 ? known(growthS(cagr)) : UNKNOWN, yoyS = h1 ? known(growthS(yoy)) : UNKNOWN;
-  let revGS = [yoyS[0] * 0.40 + cagrS[0] * 0.60, yoyS[1] * 0.40 + cagrS[1] * 0.60];
+  let revGS = [0, 1].map(i => yoyS[i] * P.REV_BLEND.yoy + cagrS[i] * P.REV_BLEND.cagr);
   if (h3 && h1) {
     let x = cagr !== 0 && yoy !== 0 ? revGS[0] : cagr !== 0 ? cagrS[0] : yoyS[0];
-    if (cagr !== 0 && yoy !== 0 && yoy > cagr * 1.5 && cagr < 0.05) x = Math.min(x, 6.5);
+    if (cagr !== 0 && yoy !== 0 && yoy > cagr * P.LOW_BASE.multiple && cagr < P.LOW_BASE.cagrBelow) x = Math.min(x, P.LOW_BASE.cap);
     revGS = known(x);
   }
 
@@ -92,18 +87,18 @@ function fundPart(f, { capex, sbcMillions }, P) {
   const outcomes = [];
   for (const h of branches(hyper)) for (const p of branches(peak)) {
     outcomes.push([0, 1].map(i => {
-      let s = h ? revGS[i] * 0.55 + fcfS[i] * 0.15 + roicS[i] * 0.15 + deS[i] * 0.15
-        : roicS[i] * 0.40 + fcfS[i] * 0.30 + deS[i] * 0.20 + revGS[i] * 0.10;
+      const w = P.FUND_WEIGHTS[h ? 'hypergrowth' : 'standard'];
+      let s = roicS[i] * w.roic + fcfS[i] * w.fcf + deS[i] * w.debt + revGS[i] * w.growth;
       if (p) s = Math.min(s, P.CYCLICAL_PEAK_SCORE_CAP);
-      s = c(parseFloat((s * 0.80 + moat[i] * 0.20).toFixed(2)));
+      s = c(parseFloat((s * (1 - P.MOAT_BLEND) + moat[i] * P.MOAT_BLEND).toFixed(2)));
       return c(s + valAdj[i]);
     }));
   }
   const [lo, hi] = hull(...outcomes);
 
   // coverage = the four weighted fund inputs; if the formula branch is unknown, take the lower coverage
-  const cover = w => w[0] * !!hRoic + w[1] * !!hFcf + w[2] * !!hDe + w[3] * !!(h3 && h1);
-  const coverage = Math.min(...branches(hyper).map(h => cover(h ? [0.15, 0.15, 0.15, 0.55] : [0.40, 0.30, 0.20, 0.10])));
+  const cover = w => w.roic * !!hRoic + w.fcf * !!hFcf + w.debt * !!hDe + w.growth * !!(h3 && h1);
+  const coverage = Math.min(...branches(hyper).map(h => cover(P.FUND_WEIGHTS[h ? 'hypergrowth' : 'standard'])));
   return { lo, hi, coverage: +coverage.toFixed(6), missing };
 }
 

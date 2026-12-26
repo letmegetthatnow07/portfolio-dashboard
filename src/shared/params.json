@@ -178,7 +178,7 @@
     "eightKRules": false,
     "sectorPriceTwoReadings": false,
     "shockRules": false,
-    "systemHalt": false, "secCashFlow": false
+    "systemHalt": false, "secCashFlow": false, "strictInputs": false
   },
   "correlation": {"mild": 0.3, "flag": 0.65, "high": 0.75, "extreme": 0.85},
   "peers": {"minPeers": 8, "note": "Fewest other companies with matched figures before a comparison is shown."},
@@ -251,6 +251,17 @@
     "REV_GROWTH_DIVISOR": 0.042,
     "EVENT_8K_LOOKBACK_DAYS": 60,
     "EVENT_8K_MIN_DECAY": 0.15,
-    "INSIDER_MIN_BUY_USD": 50000
+    "INSIDER_MIN_BUY_USD": 50000,
+    "FUND_WEIGHTS": {"standard": {"roic": 0.4, "fcf": 0.3, "debt": 0.2, "growth": 0.1}, "hypergrowth": {"growth": 0.55, "fcf": 0.15, "roic": 0.15, "debt": 0.15}},
+    "MOAT_BLEND": 0.2,
+    "REV_BLEND": {"yoy": 0.4, "cagr": 0.6},
+    "LOW_BASE": {"multiple": 1.5, "cagrBelow": 0.05, "cap": 6.5},
+    "DEBT_EQUITY_ZERO_SCORE_AT": 2.0,
+    "NEGATIVE_EQUITY_SCORE": 2,
+    "TREND": {"weight200": 0.6, "weight50": 0.4, "fullMove200": 0.05, "fullMove50": 0.04, "shareOfTechnical": 0.5},
+    "RSI_SCORES": {"below": [[25, 10], [40, 9], [55, 7]], "upTo": [[70, 10], [80, 6]], "above": 2},
+    "ETF_EXPENSE_PENALTY": [[0.1, 0], [0.25, 0.2], [0.5, 0.5], [0.75, 0.8]],
+    "ETF_EXPENSE_PENALTY_MAX": 1.2,
+    "INDICATOR_SESSIONS": {"smaLong": 200, "smaShort": 50, "rsi": 14}
   }
 }

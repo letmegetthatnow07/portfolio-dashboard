@@ -59,5 +59,44 @@ const nodeNeeded = Math.max(0, ...Object.values(lock).filter(p => !p.dev).map(p 
 const dir = path.join(__dirname, '../../.github/workflows');
 for (const f of fs.readdirSync(dir)) for (const m of fs.readFileSync(path.join(dir, f), 'utf8').matchAll(/node-version:\s*'?(\d+)/g)) t(Number(m[1]) >= nodeNeeded, `${f} uses Node ${m[1]}, packages need ${nodeNeeded}`);
 
+// ── Part B ──────────────────────────────────────────────────────────────────
+const { inputGate, requiredMissing } = require('../lib/layer1-gate');
+const full = { has: { roic: true, rev3y: true }, fcfMarginKnown: true, fcfMargin: 0.2, fcfYield: 0.03, debtToEquity: 0 };
+t(requiredMissing(full).length === 0, 'complete inputs, zero debt included, are complete', requiredMissing(full));
+t(requiredMissing({ ...full, has: { roic: false, rev3y: true } })[0] === 'roic', 'no ROIC is named');
+t(requiredMissing({ ...full, fcfMargin: -0.1, fcfYield: null }).length === 0, 'a cash burner with no yield is not a gap');
+const weights = PARAMS.scoringProfiles.stock_with_insider;
+const g = (total, missing, coverage) => inputGate({ isETF: false, fundamentals: full, scoreObj: { total, weights, missing, coverage } });
+t(g(6, ['news'], 0.93).definitive, 'news missing, 5.65 to 6.35 is HOLD either way');
+t(!g(7.4, ['news'], 0.93).definitive, 'news missing, 7.05 to 7.75 crosses into BUY');
+t(!g(6, ['rating', 'insider'], 0.75).definitive, '75% coverage is below the gate');
+
+// The live scoring method itself, lifted from the daily script.
+const daily = read('scripts/daily-update.js');
+const method = (from, to) => daily.slice(daily.indexOf(from), daily.indexOf(to));
+const quiet = { info() {}, warn() {}, error() {} };
+const { applyWeights, coverageOf } = require('../lib/shared/params');
+const engine = new Function('SCORING_PARAMS', 'PARAMS', 'applyWeights', 'coverageOf', 'logger', `return ({ ${method('  calculateScore(', '  getSignal(score')} })`)(PARAMS.layer1, PARAMS, applyWeights, coverageOf, quiet);
+const tech = o => engine.calculateScore({ price: 100 }, null, { sma200: 100, sma50: 100, rsi: 50, ...o }, null, null, null);
+t(tech({}).tech === 6, 'flat trend 5, RSI 50 scores 7, technical 6', tech({}).tech);
+t(tech({ rsi: null }).tech === 5 && tech({ rsi: null }).missing.includes('tech'), 'no RSI is not read as oversold', tech({ rsi: null }));
+t(tech({ sma200: null }).missing.includes('tech'), 'no 200-session average is listed as missing');
+const fund = de => engine.calculateScore({ price: 1 }, { roic: 0.3, fcfMargin: 0.2, fcfMarginKnown: true, debtToEquity: de, grossMargin: 0.5, revenueGrowth3Y: 0.1, revenueGrowthYoY: 0.1, fcfYield: 0.02, fcfConversion: 1, _raw: { cashM: 900, totalDebtM: 10 } }, null, null, null, null).fund;
+t(fund(-1) === fund(1.6), 'negative equity scores 2 even with more cash than debt (same as D/E 1.6)', [fund(-1), fund(1.6)]);
+
+// The fundamentals reader, with a fake provider.
+async function reader() {
+  let metric;
+  const fx = new Function('axios', `return ({ ${method('  async fetchFundamentals(', '  async fetchTechnicals(')} })`)({ get: async () => ({ data: { metric } }) });
+  metric = { operatingCashFlowTTM: -50, capitalExpendituresTTM: 30, revenueTTM: 400, marketCapitalization: 1000 };
+  const a = await fx.fetchFundamentals('X');
+  t(near(a.fcfMargin, -0.2) && near(a.fcfYield, -0.08), 'operating -50 less capex 30 is -80: margin -20%, yield -8%', [a.fcfMargin, a.fcfYield]);
+  metric = { operatingCashFlowTTM: 100, revenueTTM: 400, marketCapitalization: 1000 };
+  const b2 = await fx.fetchFundamentals('X');
+  t(b2.fcfMarginKnown === false && b2.fcfYield === null, 'unknown capex leaves free cash flow unknown', [b2.fcfMargin, b2.fcfYield]);
+}
+
+reader().then(() => {
 console.log(fail ? `FAILED ${fail} of ${pass + fail}` : `OK: ${pass} stage2 tests passed`);
 process.exit(fail ? 1 : 0);
+});
