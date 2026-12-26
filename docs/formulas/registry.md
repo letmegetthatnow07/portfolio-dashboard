@@ -45,7 +45,7 @@ Fixtures record what the code does today. They catch change; they do not prove a
 | L2-GATE v1 | Layer 1 quality needed to enter or stay | lib/multibagger.qualityGate | 1 | not passed |
 | L2-STATUS v1 | display status of a screen result | lib/multibagger.statusOf | 1 | PENDING |
 | L2-EMPTY v1 | empty screening store | lib/multibagger.emptyBlob | 1 | not applicable |
-| IND-CHECK v1 | industry-specific checks on metrics | lib/industry.industryChecks | unowned | checks skipped |
+| IND-CHECK v2 | industry-specific checks on metrics | lib/industry.industryChecks | unowned | checks skipped |
 | IND-CLASS v1 | industry key from labels | lib/industry.classifyDetailed | unowned | UNCLASSIFIED |
 | IND-KEY v1 | industry key only | lib/industry.classifyIndustry | unowned | UNCLASSIFIED |
 | IND-PROFILE v1 | profile for a key | lib/industry.profileOf | unowned | UNCLASSIFIED profile |
@@ -80,3 +80,4 @@ Fixtures record what the code does today. They catch change; they do not prove a
 ## Not registered
 
 Formulas written inline in the scripts, ingested fields and analytics. See docs/handoff/stage-00.md.
+| MB-COVERAGE v1 | Layer 2 score with missing weight kept (proven and highest possible) | lib/multibagger.scoreWithCoverage | Stage 1 | weight stays in the denominator |

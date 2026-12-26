@@ -47,7 +47,7 @@
       "verdict": "MULTIBAGGER",
       "status": "PASS",
       "action": "HOLD_AND_ADD",
-      "score": 80,
+      "score": 75,
       "mult5y": 3.492192354618898,
       "afterTaxCagr": 0.2554093178476693,
       "bearCagr": 0.13110245647555518
@@ -56,7 +56,7 @@
       "verdict": "UNPROVEN_PROFITABILITY",
       "status": "FAIL",
       "action": "HOLD_WATCH",
-      "score": 75,
+      "score": 70,
       "mult5y": 3.2076088289323277,
       "afterTaxCagr": 0.23529844416479628,
       "bearCagr": 0.11816407558390818
@@ -65,7 +65,7 @@
       "verdict": "ALPHA_COMPOUNDER",
       "status": "PASS",
       "action": "HOLD_DONT_ADD",
-      "score": 75,
+      "score": 70,
       "mult5y": 3.2076088289323277,
       "afterTaxCagr": 0.23529844416479628,
       "bearCagr": 0.11816407558390818
@@ -74,7 +74,7 @@
       "verdict": "ALPHA_COMPOUNDER",
       "status": "PASS",
       "action": "CANDIDATE_PROVISIONAL",
-      "score": 81,
+      "score": 72,
       "mult5y": 3.492192354618898,
       "afterTaxCagr": 0.2554093178476693,
       "bearCagr": 0.13110245647555518
