@@ -1,0 +1,49 @@
+name: Transcript Benchmark
+
+# Runs on the Stage-4 branch only, when benchmark-run.txt changes. Commits its decision file back to that branch.
+on:
+  push:
+    branches: [Stage-4]
+    paths: ['backend/lib/earnings-transcripts/benchmark-run.txt']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: transcript-benchmark
+  cancel-in-progress: false
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install backend dependencies (exactly the lockfile)
+        working-directory: backend
+        run: npm ci
+      - name: Run the benchmark
+        working-directory: backend
+        env:
+          EQUIBLES_API_KEY: ${{ secrets.EQUIBLES_API_KEY }}
+          REDIS_URL: ${{ secrets.REDIS_URL }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+        run: node scripts/benchmark-transcripts.js
+      - name: Save the decision file
+        if: always()
+        run: |
+          file=docs/handoff/transcript-decision.json
+          if [ -f "$file" ] && [ -n "$(git status --porcelain -- "$file")" ]; then
+            git config user.name "github-actions"
+            git config user.email "github-actions@users.noreply.github.com"
+            git add "$file"
+            git commit -m "Transcript benchmark result"
+            git pull --rebase
+            git push
+          fi
