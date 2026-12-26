@@ -1744,7 +1744,7 @@
   },
   {
    "id": "IND-CHECK",
-   "version": 1,
+   "version": 2,
    "name": "industryChecks",
    "statement": "industry-specific checks on metrics",
    "inputs": "industry key, metrics",
@@ -1768,7 +1768,8 @@
         "level": "amber",
         "text": "The business could not be classified from the available labels, so no industry model was applied. A new MULTIBAGGER verdict is blocked until the classification is verified."
        }
-      ]
+      ],
+      "applies": false
      }
     }
    ]
@@ -2113,6 +2114,48 @@
       }
      ],
      "expected": "UNEXPLAINED"
+    }
+   ]
+  },
+  {
+   "id": "MB-COVERAGE",
+   "version": 1,
+   "name": "scoreWithCoverage",
+   "statement": "Layer 2 score with missing weight kept: proven score (missing = 0) and highest possible (missing = 100)",
+   "inputs": "parts {name: [0-100 or null, weight]}, penalty points",
+   "output": "score, scoreHigh, coverage, missingParts, scoreParts",
+   "onMissing": "weight stays in the denominator",
+   "owner": "Stage 1",
+   "module": "lib/multibagger",
+   "function": "scoreWithCoverage",
+   "fixtures": [
+    {
+     "id": "MB-COVERAGE-F1",
+     "args": [
+      {
+       "a": [
+        80,
+        3
+       ],
+       "b": [
+        null,
+        1
+       ]
+      },
+      0
+     ],
+     "expected": {
+      "score": 60,
+      "scoreHigh": 85,
+      "coverage": 0.75,
+      "missingParts": [
+       "b"
+      ],
+      "scoreParts": {
+       "a": 80,
+       "b": null
+      }
+     }
     }
    ]
   }

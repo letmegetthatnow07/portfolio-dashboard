@@ -105,6 +105,9 @@ const clamp01 = x => Math.max(0, Math.min(1, x));
 const lin = (x, lo, hi) => (x == null || !isFinite(x) ? null : clamp01((x - lo) / (hi - lo)) * 100);
 
 /** Layer B measures computable from the feed. Missing evidence is flagged, never invented. */
+/** Industries that HAVE an extra scored measure. For every other one it is not applicable (not "missing"). */
+const MEASURED = Object.freeze(['SOFTWARE', 'UTILITIES', 'PAYMENTS_EXCHANGES', 'HEALTH_SERVICES']);
+
 function industryChecks(key, d = {}) {
   const flags = [];
   let part = null;
@@ -143,7 +146,7 @@ function industryChecks(key, d = {}) {
       break;
     default:
   }
-  return { part, flags };
+  return { part, flags, applies: MEASURED.includes(key) };
 }
 
 module.exports = { RULES, PROFILES, PEER_GROUPS, KNOWN_GENERAL, classifyDetailed, classifyIndustry, profileOf, groupKey, priceEtfFor, constituentsFor, isCyclicalKey, industryChecks };

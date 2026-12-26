@@ -807,17 +807,16 @@ function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null
     growth: [lin(g0, 0.10, 0.35), 28], roic: [lin(roic, ...ind.roicRange), 14], valuation: [lin(atCagr, 0.08, 0.30), 25],
     stage: [stageS, 10], moat: [moatS, 8], balance: [balanceS, 5],
     sector: [sec && sec.label !== 'UNKNOWN' ? { INTACT: 100, PARTIAL: 60, NOT_CONFIRMED: 35, BROKEN: 0 }[sec.label] : null, 5],
-    sentiment: [stock ? ((stock.score_insider ?? 5) + (stock.score_rating ?? 5)) * 5 : null, 5],
+    sentiment: [sentimentScore(stock), 5],                                   // a missing rating or insider score is never read as 5
     execution: [ctx.executionScore, 8],
     industry: [indChk.part, 6],     // Layer B: industry-specific measure (rule of 40, utility cover, ...); absent for general businesses     // revenue vs estimates over the last 4 reports; absent until reports are on file
   };
-  let wSum = 0, sSum = 0; const scoreParts = {};
-  for (const [k, [v, w]] of Object.entries(parts)) { scoreParts[k] = v == null ? null : Math.round(v); if (v != null) { wSum += w; sSum += v * w; } }
-  let score = wSum ? sSum / wSum : 0;
-  if (stock?.earnings_quality_flag === 'risk') score -= 10;
-  if (stock?.dilution_flag === 'heavy') score -= 8;
-  if (marginErosion) score -= 5;
-  score = Math.round(clamp(score, 0, 100));
+  // Coverage (Stage 1): a missing part KEEPS its weight. score = what the data proves (missing counted as 0);
+  // scoreHigh = the most it could be (missing counted as 100). Only the industry measure can be "not applicable".
+  if (!indChk.applies) delete parts.industry;
+  const penalty = (stock?.earnings_quality_flag === 'risk' ? 10 : 0) + (stock?.dilution_flag === 'heavy' ? 8 : 0) + (marginErosion ? 5 : 0);
+  const { score, scoreHigh, coverage, missingParts, scoreParts } = scoreWithCoverage(parts, penalty);
+  const blocked = coverage < SHARED.gates.definitive.minCoverage || MANDATORY_PARTS.some(k => missingParts.includes(k));
 
   const available = [revG, epsG, basePx, roic, gm, marketCapM, de].filter(v => v != null).length;
   let confidence = isRevRoute ? 'LOW' : available >= 6 ? 'HIGH' : available >= 4 ? 'MEDIUM' : 'LOW';
@@ -839,11 +838,17 @@ function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null
   else if (alphaOk) rawVerdict = 'ALPHA_COMPOUNDER';
   else if (topLineOk && g0 >= 0.15 && (roic == null || roic >= ind.roicFloor) && score >= T_SCORE) rawVerdict = 'WAIT_FOR_PRICE';   // held back by price/sector only, not by weak quality
   else rawVerdict = 'NOT_MULTIBAGGER';
+  // Would everything except the incomplete score allow a pass? Then missing data must neither grant nor remove it.
+  const restOk = !thesisBroken && !gateFail && !unproven && runway !== 'FAIL' && sectorPass && entryEvidenceOk && topLineOk && atCagr >= T_CAGR;
+  const undecided = restOk && (blocked ? scoreHigh >= T_SCORE : score < T_SCORE && scoreHigh >= T_SCORE);
+  if (undecided) rawVerdict = 'INSUFFICIENT_DATA';
   const rawStatus = rawVerdict === 'MULTIBAGGER' || rawVerdict === 'ALPHA_COMPOUNDER' ? 'PASS' : 'FAIL';
+  if (blocked || undecided) flag('DATA_INCOMPLETE', 'amber', `Score is between ${score} and ${scoreHigh}: ${Math.round(coverage * 100)}% of its inputs are present (missing: ${missingParts.join(', ')}). ${undecided ? 'Not enough data to decide, so nothing changes on this.' : ''}`.trim());
 
   // ── HYSTERESIS: stable status only flips on sustained evidence ─────────────
   const prevStable = prev?.status;
   let status = rawStatus, verdict = rawVerdict, pending = null;
+  const heldOnData = undecided && prevStable === 'PASS';   // an existing pass is kept, never removed, by missing data
   if (prevStable === 'PASS' || prevStable === 'FAIL') {
     if (rawStatus === prevStable) {
       status = prevStable; verdict = rawVerdict;
@@ -861,6 +866,7 @@ function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null
       else { status = prevStable; verdict = prev.verdict; pending = { to: rawStatus, since, runs, needDays: PARAMS.CONFIRM_DAYS }; }
     }
   }
+  if (heldOnData) { status = 'PASS'; verdict = prev.verdict || 'ALPHA_COMPOUNDER'; pending = null; }
   const isCompounder = status === 'PASS';
 
   const pricing = (pricedInRatio != null && pricedInRatio > 1) || reqG0 == null ? 'PRICED_IN' : foreignCurrency ? 'CURRENCY_UNVERIFIED' : timing !== 'OK' ? timing : 'OK';
@@ -898,7 +904,7 @@ function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null
   const history = [...(prev?.history || []), { asOf: now, raw: rawStatus, status, score, g0: +g0.toFixed(4), fwd: fwdPrimary != null ? +fwdPrimary.toFixed(4) : null, atCagr: +atCagr.toFixed(4) }].slice(-PARAMS.HISTORY_LEN);
 
   return {
-    ...base, verdict, rawVerdict, status, rawStatus, pending, isCompounder, score, scoreParts, stage, timing, confidence, stale: false,
+    ...base, verdict, rawVerdict, status, rawStatus, pending, isCompounder, score, scoreParts, stage, timing, confidence, stale: false, coverage, scoreHigh, missingParts,
     qualityGate: gate,
     industry: { key: indKey, label: ind.label, scope: ind.scope },
     qualitySignal: qualitySignalOf(stock),
@@ -922,6 +928,14 @@ const emptyBlob = () => ({ generatedAt: null, portfolio: {}, watchlist: {} });
 /** Fingerprint of the newest reported quarter's actuals. A change means numbers arrived (even if the quarter date did not change). */
 const earningsSignature = s => { const q = (s?.quarters || []).slice(-1)[0]; return q ? [q.date, q.revenueActual ?? '', q.epsActual ?? ''].join('|') : null; };
 const sectorKeyFor = (...labels) => industry.groupKey(industry.classifyIndustry(...labels)) || sectorEtfFor(...labels);
+
+const MANDATORY_PARTS = Object.freeze(['growth', 'roic', 'valuation']);   // no verdict without these
+
+/** Average of the analyst and insider scores (0-10) on the 0-100 scale; missing unless BOTH are present. */
+function sentimentScore(stock) {
+  const a = stock?.score_insider, b = stock?.score_rating;
+  return typeof a === 'number' && typeof b === 'number' ? (a + b) * 5 : null;
+}
 
 /**
  * A company is never part of its own comparison group. Matched by symbol and by SEC company number, so a second
@@ -962,7 +976,19 @@ async function sectorViewFor({ data, fund, symbol, key, cikOf, maxAgeMs = 8 * 86
   return { ...data, [used]: { ...data[used], fund: fresh ? own.assessment : null } };
 }
 
+/** parts: { name: [value 0-100 or null, weight] }. Weights of missing parts stay in the denominator. */
+function scoreWithCoverage(parts, penalty = 0) {
+  let all = 0, seen = 0, sum = 0; const missingParts = [], scoreParts = {};
+  for (const [k, [v, w]] of Object.entries(parts)) {
+    all += w; scoreParts[k] = v == null ? null : Math.round(v);
+    if (v == null) missingParts.push(k); else { seen += w; sum += v * w; }
+  }
+  const at = fill => Math.round(clamp((sum + fill * (all - seen)) / all - penalty, 0, 100));
+  return { score: at(0), scoreHigh: at(100), coverage: +(seen / all).toFixed(4), missingParts, scoreParts };
+}
+
 module.exports = {
+  scoreWithCoverage,
   peersWithout, sectorViewFor,
   earningsSignature, sectorKeyFor, classifyIndustry: industry.classifyIndustry, INDUSTRY_PROFILES: industry.PROFILES, PEER_GROUPS: industry.PEER_GROUPS,
   constituentsFor: key => industry.constituentsFor(key, SECTOR_CONSTITUENTS), priceEtfFor: industry.priceEtfFor, isCyclicalKey: key => industry.isCyclicalKey(key, CYCLICAL_ETFS),
