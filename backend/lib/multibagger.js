@@ -152,6 +152,19 @@ function assessSectorPrice(bars, spyBars) {
   return { above200, r126, r252, rel126, rel252, priceOk, sessions: n };
 }
 
+/** readings: oldest first, [{asOf, rawBroken, sig}]. True when the last three DISTINCT readings all show a break. */
+function confirmedBreak(readings) {
+  const days = (a, b) => (new Date(b).getTime() - new Date(a).getTime()) / DAY_MS;
+  const distinct = [];                       // first time each set of inputs was seen
+  for (let i = 0; i < readings.length; i++) {
+    const r = readings[i];
+    if (i && !(days(readings[i - 1].asOf, r.asOf) <= 35)) distinct.length = 0;      // an outage restarts the count
+    if (!distinct.length || !r.sig || r.sig !== distinct[distinct.length - 1].sig) distinct.push(r);
+  }
+  const last = distinct.slice(-3);
+  return last.length === 3 && last.every(r => r.rawBroken === true) && days(last[0].asOf, last[1].asOf) >= 6 && days(last[1].asOf, last[2].asOf) >= 6;
+}
+
 /**
  * FUNDAMENTAL leg from constituents' Finnhub metric objects. history = prior snapshots
  * [{asOf, medFwdEps, medRevYoY, rawBroken}] (one per weekly refresh).
@@ -164,7 +177,7 @@ function assessSectorFundamentals(metrics, history = [], opts = {}) {
     const peT = posNum(m, 'peTTM', 'peBasicExclExtraTTM', 'peExclExtraTTM');
     const peF = posNum(m, 'forwardPE');
     return {
-      revYoY: p('revenueGrowthTTMYoy', 'revenueGrowthQuarterlyYoy'),
+      revYoY: p('revenueGrowthQuarterlyYoy'),       // one measure for every peer: same quarter a year earlier. No substitute.
       epsReal: p('epsGrowthTTMYoy', 'epsGrowthQuarterlyYoy') ?? p('epsGrowth3Y'),
       fwdEps: peT && peF ? clamp(peT / peF - 1, -0.5, 0.6) : null,
     };
@@ -187,18 +200,15 @@ function assessSectorFundamentals(metrics, history = [], opts = {}) {
     revBreak ||
     (medEpsYoY != null && medEpsYoY < 0 && (medFwdEps == null || medFwdEps < 0.02) && !cyc) ||
     (revision != null && revision < -0.06 && medFwdEps != null && medFwdEps < 0.08 && !cyc);
-  // A sell-worthy break must hold on THREE weekly readings (this one + the previous two, each >= 6 days apart).
-  // Company data refreshes quarterly, so this is a persistence rule (time), not proof of new evidence; it keeps one
-  // noisy or stale reading from ever starting an exit.
-  const [h1, h2] = [history[history.length - 1], history[history.length - 2]];
-  const gap = (a, b) => a && b && Number.isFinite(new Date(a).getTime()) && Number.isFinite(new Date(b).getTime()) ? (new Date(a).getTime() - new Date(b).getTime()) / DAY_MS : null;
-  const persistent = rawBroken && h1?.rawBroken === true && h2?.rawBroken === true &&
-    (gap(new Date().toISOString(), h1.asOf) ?? 0) >= 6 && (gap(h1.asOf, h2.asOf) ?? 0) >= 6;
+  // A sell-worthy break must hold on THREE readings built from DIFFERENT inputs (new filing or new estimate).
+  // A rerun of unchanged figures keeps WEAK but cannot confirm. Stored readings may be at most 35 days apart.
+  const sig = JSON.stringify(rows.map(r => [r.revYoY, r.epsReal, r.fwdEps == null ? null : Math.round(r.fwdEps * 100)]).map(String).sort());
+  const persistent = rawBroken && confirmedBreak([...history, { asOf: new Date().toISOString(), rawBroken, sig }]);
   const weak = !rawBroken && medRevYoY < 0.03 && (medFwdEps == null || medFwdEps < 0.04);
   const strong = !rawBroken && !weak && medRevYoY >= 0.08 &&
     ((medFwdEps != null && medFwdEps >= 0.08) || (medFwdEps == null && medEpsYoY != null && medEpsYoY >= 0.05));
   const label = persistent ? 'BROKEN' : (rawBroken || weak) ? 'WEAK' : strong ? 'STRONG' : 'OK';
-  return { label, rawBroken, unconfirmedBreak: rawBroken && !persistent, medRevYoY, medEpsYoY, medFwdEps, revision, ...counts };
+  return { label, sig, rawBroken, unconfirmedBreak: rawBroken && !persistent, medRevYoY, medEpsYoY, medFwdEps, revision, ...counts };
 }
 
 /**
@@ -674,7 +684,8 @@ function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null
   const pricedInRatio = reqG0 != null && g0 > 0 ? reqG0 / g0 : null;
   const impliedCapM = marketCapM != null ? marketCapM * mult5y : null;
   const runway = marketCapM == null || (typeof profile.currency === 'string' && profile.currency && profile.currency.toUpperCase() !== 'USD') ? 'UNVERIFIED' : impliedCapM > PARAMS.IMPLIED_CAP_LIMIT_M ? 'FAIL' : 'PASS';
-  const bearMult = project(clamp(g0 * PARAMS.BEAR_GROWTH_MULT, -0.1, PARAMS.MAX_FORECAST_GROWTH), PARAMS.BEAR_EXIT_MULT).mult;
+  const bear = project(clamp(g0 * PARAMS.BEAR_GROWTH_MULT, -0.1, PARAMS.MAX_FORECAST_GROWTH), PARAMS.BEAR_EXIT_MULT);
+  const bearMult = bear.mult;
   const bearCagr = cagr(afterTaxMult(bearMult));
 
   // S-curve stage (forward consensus preferred)
@@ -767,6 +778,7 @@ function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null
   if (pricedInRatio != null && pricedInRatio > 1) flag('PRICED_IN', 'amber', `Price already needs ~${(reqG0 * 100).toFixed(0)}% growth for a 22% return; we expect ${(g0 * 100).toFixed(0)}%.`);
   else if (pricedInRatio != null && pricedInRatio <= 0.7) flag('NOT_PRICED_IN', 'green', `Price only needs ~${(reqG0 * 100).toFixed(0)}% growth; we expect ${(g0 * 100).toFixed(0)}% (margin of safety).`);
   if (reqG0 == null) flag('PRICE_UNREACHABLE', 'amber', `Even ${(PARAMS.REQUIRED_GROWTH_SOLVER_MAX * 100).toFixed(0)}% growth could not justify a ${(PARAMS.TARGET_CAGR * 100).toFixed(0)}% return at this price.`);
+  if (bear.exitMultiple >= basePx) flag('BEAR_CASE_LIMIT', 'amber', 'Today\'s valuation is so low that the bear case assumes no fall in it. Treat the bear case as too kind.');
   if (bearCagr < PARAMS.BEAR_MIN_CAGR) flag('BEAR_CASE_LOSS', 'amber', `Bear case (growth x${PARAMS.BEAR_GROWTH_MULT}, exit multiple x${PARAMS.BEAR_EXIT_MULT}) loses money after tax (${(bearCagr * 100).toFixed(0)}%/yr).`);
   if (runway === 'FAIL') flag('RUNWAY_LIMITED', 'red', `A ${mult5y.toFixed(1)}x would imply a ~$${(impliedCapM / 1e6).toFixed(1)}T company.`);
   else if (runway === 'UNVERIFIED') flag('RUNWAY_UNVERIFIED', 'amber', 'Market capitalisation is unavailable, so the $5T runway test could not run. Blocks MULTIBAGGER.');
@@ -807,8 +819,7 @@ function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null
     growth: [lin(g0, 0.10, 0.35), 28], roic: [lin(roic, ...ind.roicRange), 14], valuation: [lin(atCagr, 0.08, 0.30), 25],
     stage: [stageS, 10], moat: [moatS, 8], balance: [balanceS, 5],
     sector: [sec && sec.label !== 'UNKNOWN' ? { INTACT: 100, PARTIAL: 60, NOT_CONFIRMED: 35, BROKEN: 0 }[sec.label] : null, 5],
-    sentiment: [sentimentScore(stock), 5],                                   // a missing rating or insider score is never read as 5
-    execution: [ctx.executionScore, 8],
+        execution: [ctx.executionScore, 8],
     industry: [indChk.part, 6],     // Layer B: industry-specific measure (rule of 40, utility cover, ...); absent for general businesses     // revenue vs estimates over the last 4 reports; absent until reports are on file
   };
   // Coverage (Stage 1): a missing part KEEPS its weight. score = what the data proves (missing counted as 0);
@@ -931,12 +942,6 @@ const sectorKeyFor = (...labels) => industry.groupKey(industry.classifyIndustry(
 
 const MANDATORY_PARTS = Object.freeze(['growth', 'roic', 'valuation']);   // no verdict without these
 
-/** Average of the analyst and insider scores (0-10) on the 0-100 scale; missing unless BOTH are present. */
-function sentimentScore(stock) {
-  const a = stock?.score_insider, b = stock?.score_rating;
-  return typeof a === 'number' && typeof b === 'number' ? (a + b) * 5 : null;
-}
-
 /**
  * A company is never part of its own comparison group. Matched by symbol and by SEC company number, so a second
  * share class counts too. member = null means it could not be checked.
@@ -988,7 +993,7 @@ function scoreWithCoverage(parts, penalty = 0) {
 }
 
 module.exports = {
-  scoreWithCoverage,
+  confirmedBreak, scoreWithCoverage,
   peersWithout, sectorViewFor,
   earningsSignature, sectorKeyFor, classifyIndustry: industry.classifyIndustry, INDUSTRY_PROFILES: industry.PROFILES, PEER_GROUPS: industry.PEER_GROUPS,
   constituentsFor: key => industry.constituentsFor(key, SECTOR_CONSTITUENTS), priceEtfFor: industry.priceEtfFor, isCyclicalKey: key => industry.isCyclicalKey(key, CYCLICAL_ETFS),

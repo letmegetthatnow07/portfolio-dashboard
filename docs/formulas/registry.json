@@ -1438,7 +1438,7 @@
   },
   {
    "id": "L2-SECFUND",
-   "version": 1,
+   "version": 2,
    "name": "assessSectorFundamentals",
    "statement": "peer revenue growth state",
    "inputs": "peer metrics, history",
@@ -1453,18 +1453,19 @@
      "args": [
       [
        {
-        "revenueGrowthTTMYoy": 20
+        "revenueGrowthQuarterlyYoy": 20
        },
        {
-        "revenueGrowthTTMYoy": 10
+        "revenueGrowthQuarterlyYoy": 10
        },
        {
-        "revenueGrowthTTMYoy": 15
+        "revenueGrowthQuarterlyYoy": 15
        }
       ]
      ],
      "expected": {
       "label": "OK",
+      "sig": "[\"0.1,,\",\"0.15,,\",\"0.2,,\"]",
       "rawBroken": false,
       "unconfirmedBreak": false,
       "medRevYoY": 0.15,
@@ -2156,6 +2157,61 @@
        "b": null
       }
      }
+    }
+   ]
+  },
+  {
+   "id": "MB-BREAK",
+   "version": 1,
+   "name": "confirmedBreak",
+   "statement": "A sector break is confirmed only by three distinct sets of inputs showing it",
+   "inputs": "readings [{asOf, rawBroken, sig}], stored at most 35 days apart",
+   "output": "true or false",
+   "onMissing": "false",
+   "owner": "Stage 1",
+   "module": "lib/multibagger",
+   "function": "confirmedBreak",
+   "fixtures": [
+    {
+     "id": "MB-BREAK-F1",
+     "args": [
+      [
+       {
+        "asOf": "2026-01-01",
+        "rawBroken": true,
+        "sig": "a"
+       },
+       {
+        "asOf": "2026-01-08",
+        "rawBroken": true,
+        "sig": "b"
+       },
+       {
+        "asOf": "2026-01-15",
+        "rawBroken": true,
+        "sig": "c"
+       }
+      ]
+     ],
+     "expected": true
+    },
+    {
+     "id": "MB-BREAK-F2",
+     "args": [
+      [
+       {
+        "asOf": "2026-01-01",
+        "rawBroken": true,
+        "sig": "a"
+       },
+       {
+        "asOf": "2026-01-08",
+        "rawBroken": true,
+        "sig": "a"
+       }
+      ]
+     ],
+     "expected": false
     }
    ]
   }

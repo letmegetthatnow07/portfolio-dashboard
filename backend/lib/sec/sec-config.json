@@ -1,0 +1,60 @@
+{
+  "note": "Every Stage 3 setting. Nothing here names a company. Tag names are the SEC's own XBRL names, in priority order.",
+  "factYears": 5,
+  "insiderYears": 2,
+  "textLookbackDays": 450,
+  "factsWaitDays": 10,
+  "priorYearToleranceDays": 20,
+  "disputeTolerance": 0.005,
+  "maxRunMinutes": 40,
+  "batchSize": 500,
+  "dryRunSample": 20,
+  "factForms": ["10-K", "10-Q", "20-F", "40-F"],
+  "textForms": ["10-K", "10-Q", "8-K", "20-F", "6-K"],
+  "recordForms": ["S-3", "424B1", "424B2", "424B3", "424B4", "424B5", "424B7", "424B8"],
+  "insiderForms": ["4"],
+  "fundForms": ["NPORT-P"],
+  "quarterly": {
+    "revenue": ["us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax", "us-gaap:Revenues", "us-gaap:RevenueFromContractWithCustomerIncludingAssessedTax", "us-gaap:SalesRevenueNet", "ifrs-full:Revenue"],
+    "ocf": ["us-gaap:NetCashProvidedByUsedInOperatingActivities", "us-gaap:NetCashProvidedByUsedInOperatingActivitiesContinuingOperations", "ifrs-full:CashFlowsFromUsedInOperatingActivities"],
+    "capex": ["us-gaap:PaymentsToAcquirePropertyPlantAndEquipment", "us-gaap:PaymentsToAcquireProductiveAssets", "ifrs-full:PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities"],
+    "netIncome": ["us-gaap:NetIncomeLoss", "us-gaap:ProfitLoss", "ifrs-full:ProfitLoss"],
+    "sbc": ["us-gaap:ShareBasedCompensation", "us-gaap:AllocatedShareBasedCompensationExpense"],
+    "grossProfit": ["us-gaap:GrossProfit", "ifrs-full:GrossProfit"],
+    "costOfRevenue": ["us-gaap:CostOfRevenue", "us-gaap:CostOfGoodsAndServicesSold", "us-gaap:CostOfGoodsSold", "ifrs-full:CostOfSales"],
+    "operatingIncome": ["us-gaap:OperatingIncomeLoss", "ifrs-full:ProfitLossFromOperatingActivities"],
+    "interestExpense": ["us-gaap:InterestExpense", "us-gaap:InterestExpenseNonoperating", "us-gaap:InterestExpenseDebt", "ifrs-full:InterestExpense"]
+  },
+  "balance": {
+    "cash": ["us-gaap:CashAndCashEquivalentsAtCarryingValue", "ifrs-full:CashAndCashEquivalents"],
+    "shortInvestments": ["us-gaap:ShortTermInvestments", "us-gaap:MarketableSecuritiesCurrent", "us-gaap:AvailableForSaleSecuritiesDebtSecuritiesCurrent"],
+    "receivables": ["us-gaap:AccountsReceivableNetCurrent", "ifrs-full:TradeAndOtherCurrentReceivables"],
+    "inventory": ["us-gaap:InventoryNet", "ifrs-full:Inventories"],
+    "assetsCurrent": ["us-gaap:AssetsCurrent", "ifrs-full:CurrentAssets"],
+    "liabilitiesCurrent": ["us-gaap:LiabilitiesCurrent", "ifrs-full:CurrentLiabilities"],
+    "debtCurrent": ["us-gaap:DebtCurrent", "us-gaap:LongTermDebtCurrent"],
+    "debtNoncurrent": ["us-gaap:LongTermDebtNoncurrent", "ifrs-full:NoncurrentPortionOfNoncurrentBorrowings"],
+    "equity": ["us-gaap:StockholdersEquity", "ifrs-full:Equity"],
+    "sharesOutstanding": ["dei:EntityCommonStockSharesOutstanding", "us-gaap:CommonStockSharesOutstanding"]
+  },
+  "average": {
+    "dilutedShares": ["us-gaap:WeightedAverageNumberOfDilutedSharesOutstanding", "ifrs-full:AdjustedWeightedAverageShares"]
+  },
+  "eightKItems": ["1.01", "1.03", "2.02", "3.01", "4.01", "4.02", "5.02"],
+  "textRules": {
+    "goingConcern": "substantial doubt[^.]{0,120}going concern",
+    "materialWeakness": "material weakness",
+    "restatement": "\\b(restate|restated|restatement|should no longer be relied)",
+    "customerConcentration": "customers?[^.]{0,160}\\d+(\\.\\d+)?\\s*(%|percent)[^.]{0,80}(revenue|sales|receivable)"
+  },
+  "hypothetical": "\\b(if|could|may|might|would)\\b",
+  "maxSentencesPerRule": 3,
+  "maxSentenceChars": 600,
+  "riskSections": {
+    "10-K": { "start": "item\\s*1a\\b", "stop": "\\n\\s*item\\s*(1b|1c|2)\\b" },
+    "20-F": { "start": "\\bd\\.\\s*risk\\s+factors\\b", "stop": "\\n\\s*item\\s*4\\b" }
+  },
+  "trialFundTries": 10,
+  "riskParagraphMinChars": 200,
+  "maxRiskParagraphs": 10
+}

@@ -23,6 +23,9 @@ const ACTION = {
   NOT_QUALIFIED:         { text: 'Not qualified',                      cls: 'warn' },
   STALE_NO_BUY:          { text: 'Data stale · no buying',             cls: 'warn' },
 };
+/** With gaps in the data the score is a range: what is proven, to the most it could be. */
+const scoreText = r => (r.coverage < 1 && r.scoreHigh > r.score ? `${r.score}–${r.scoreHigh}` : r.score);
+
 const VERDICT = {
   MULTIBAGGER: 'Multibagger', ALPHA_COMPOUNDER: 'Alpha compounder',
   WAIT_FOR_PRICE: 'Good business, price or sector not ready', UNPROVEN_PROFITABILITY: 'Profitability not yet proven',
@@ -111,11 +114,12 @@ export const MultibaggerDetail = ({ result }) => {
   const ch = lastChange(result);
   return (
     <div className="mb-detail">
+      {result.coverage < 1 && <div className="mb-sub">{Math.round(result.coverage * 100)}% of the score's inputs are present. Missing: {(result.missingParts || []).join(', ')}.</div>}
       <div className="mb-head">
         <div>
           <div className="mb-verdict">{VERDICT[result.verdict] || result.verdict}</div>
           <div className="mb-sub">
-            Score <strong>{result.score}</strong>/100 · {STAGE[result.stage] || result.stage} · confidence {String(result.confidence || '').toLowerCase()}
+            Score <strong>{scoreText(result)}</strong>/100 · {STAGE[result.stage] || result.stage} · confidence {String(result.confidence || '').toLowerCase()}
           </div>
         </div>
         {a && <span className={`mb-badge-act ${a.cls}`}>{a.text}</span>}
@@ -160,7 +164,7 @@ export const MultibaggerDetail = ({ result }) => {
       </div>
 
       <div className="mb-bars">
-        {[['Growth', parts.growth], ['ROIC', parts.roic], ['Valuation', parts.valuation], ['S-curve', parts.stage], ['Moat', parts.moat], ['Balance', parts.balance], ['Sector', parts.sector], ['Sentiment', parts.sentiment], ['Execution', parts.execution], ['Industry', parts.industry]]
+        {[['Growth', parts.growth], ['ROIC', parts.roic], ['Valuation', parts.valuation], ['S-curve', parts.stage], ['Moat', parts.moat], ['Balance', parts.balance], ['Sector', parts.sector], ['Execution', parts.execution], ['Industry', parts.industry]]
           .map(([l, val]) => <Bar key={l} label={l} value={val} />)}
       </div>
 
@@ -515,7 +519,7 @@ export const MultibaggerTab = ({ portfolio, mbData, onCheck, checkingSym }) => {
                     <span className={`mbt-big ${cls}`}>{big}{r?.stale ? ' · stale' : ''}</span>
                     <div className="mbt-meta">
                       {r && status === 'NO_DATA' && <span className="mb-sub" style={{ margin: 0, maxWidth: 520 }}>{(r.reasons || [])[0]}</span>}
-                      {r && status !== 'NO_DATA' && <span className="mb-sub" style={{ margin: 0 }}>{VERDICT[r.verdict] || r.verdict}{r.score != null ? ` · score ${r.score}/100` : ''}</span>}
+                      {r && status !== 'NO_DATA' && <span className="mb-sub" style={{ margin: 0 }}>{VERDICT[r.verdict] || r.verdict}{r.score != null ? ` · score ${scoreText(r)}/100` : ''}</span>}
                       {a && <span className={`mb-badge-act ${a.cls}`}>{a.text}</span>}
                       {r && <Ticks history={r.history} />}
                       {ch && <span className={`mb-delta ${ch.statusChanged ? (ch.toStatus === 'PASS' ? 'up' : 'down') : ch.dScore > 0 ? 'up' : ch.dScore < 0 ? 'down' : ''}`}>
