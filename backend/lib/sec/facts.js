@@ -73,7 +73,7 @@ function factRows({ companyfacts, symbol, cik, acceptedByAccession, asOf, config
         if (group === 'quarterly') {
           for (const q of quarterHistory(series, config)) {
             add(row(meta, `q:${name}`, unit, { start: q.start, end: q.end, val: q.value, accession: q.accession, publicAt: q.publicAt },
-              { source: 'sec-derived', taxonomy: q.tag.split(':')[0], disputed: q.disputed, reason: `tag=${q.tag}; method=${q.method}` }));
+              { source: 'sec-derived', taxonomy: q.tag.split(':')[0], disputed: q.disputed, reason: `tag=${q.tag}; method=${q.method}${q.parts ? ` (${q.parts[0]} minus ${q.parts[1]})` : ''}` }));
           }
         } else {
           const last = new Map();

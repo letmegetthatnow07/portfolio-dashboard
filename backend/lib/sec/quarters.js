@@ -39,8 +39,8 @@ function quartersFrom(periods, tolerance) {
     for (const [longer, shorter] of STEPS) {
       const a = chain[longer], b = chain[shorter];
       if (!a || !b) continue;
-      const value = a.val - b.val, direct = out.get(a.end), disputed = a.disputed || b.disputed;
-      if (!direct) out.set(a.end, { start: addDay(b.end), end: a.end, value, disputed, method: `${longer}-${shorter}`, accession: a.publicAt >= b.publicAt ? a.accession : b.accession });
+      const value = a.val - b.val, parts = [a.val, b.val], direct = out.get(a.end), disputed = a.disputed || b.disputed;
+      if (!direct) out.set(a.end, { start: addDay(b.end), end: a.end, value, disputed, method: `${longer}-${shorter}`, parts, accession: a.publicAt >= b.publicAt ? a.accession : b.accession });
       else if (differ(direct.value, value, tolerance)) direct.disputed = true;
     }
   }

@@ -1,6 +1,6 @@
 'use strict';
 /** The whole ingest against a made-up SEC. No network, no database. */
-const { run, memoryStore } = require('../scripts/ingest-sec');
+const { run, memoryStore, trialSymbol } = require('../scripts/ingest-sec');
 const { insiderRows, currentInsiderRows } = require('../lib/sec/insiders');
 const { holdingRows } = require('../lib/sec/nport');
 const { textFlags, htmlToText, changedParagraphs } = require('../lib/sec/text-rules');
@@ -65,6 +65,10 @@ const size = s => Object.fromEntries(Object.entries(s.tables).map(([k, v]) => [k
   t(h.length === 2 && h[0].weight === 0.075 && h[1].weight === null, 'two share classes kept, missing weight is null', h);
   t(textFlags(htmlToText('<p>We could identify a material weakness.</p>'), config).length === 0, 'hypothetical risk wording is not a finding');
   t(changedParagraphs(['a'], [], config) === null, 'no earlier report is unknown, not "unchanged"');
+
+  const list = async () => ({ AAAA: '1', BBBB: '2' });
+  t(await trialSymbol('', list) === 'AAAA' && await trialSymbol(' bbbb ', list) === 'BBBB', 'trial company: yours if set, else the first in the SEC list');
+  t(store.tables.financial_facts.some(r => r.concept === 'q:ocf' && r.reason.includes('(25 minus 10)')), 'a subtracted quarter shows its two inputs');
 
   console.log(fail ? `FAILED ${fail}` : `OK: ${pass} sec-ingest tests passed`);
   process.exit(fail ? 1 : 0);

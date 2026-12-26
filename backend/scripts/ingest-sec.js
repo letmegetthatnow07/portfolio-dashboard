@@ -5,7 +5,7 @@
  * Companies come from Redis (holdings first, then watchlist). The log is public, so it never prints a company.
  */
 const config = require('../lib/sec/sec-config.json');
-const { secGet, getCik } = require('../lib/shared/sec');
+const { secGet, getCik, loadMap } = require('../lib/shared/sec');
 const { PARAMS } = require('../lib/shared/params');
 const { createStore } = require('../lib/evidence-store');
 const { redact } = require('../lib/provider');
@@ -195,12 +195,19 @@ function printSample(store) {
     console.log(`  ${r.concept.padEnd(18)} ${r.period_start} to ${r.period_end}  ${r.value} ${r.unit} ${r.state}  [${r.reason}]  ${docs.get(r.accession) || r.accession}`));
 }
 
+/** The company for a trial run: the one asked for, otherwise the first in the SEC's own list. Nothing is typed into the code. */
+async function trialSymbol(asked, load = loadMap) {
+  const symbol = String(asked || '').trim().toUpperCase() || Object.keys(await load())[0];
+  if (!symbol) throw new Error('the SEC company list came back empty');
+  return symbol;
+}
+
 async function main() {
   if (PARAMS.switches.systemHalt) return console.log('systemHalt is on: nothing fetched.');
   const dry = process.env.DRY_RUN === 'true';
   if (dry) {
-    const symbol = String(process.env.SEC_TRIAL_SYMBOL || '').trim().toUpperCase();
-    if (!symbol) throw new Error('Trial run: set the repository variable SEC_TRIAL_SYMBOL to any US company ticker');
+    const symbol = await trialSymbol(process.env.SEC_TRIAL_SYMBOL);
+    console.log(process.env.SEC_TRIAL_SYMBOL ? 'Trial on the company you chose.' : `Trial on the first company in the SEC list: ${symbol}`);
     const store = memoryStore();
     const totals = await run({ symbols: [symbol], store, record: false });
     printSample(store);
@@ -214,4 +221,4 @@ async function main() {
 
 if (require.main === module) main().catch(e => { console.error(`SEC ingest stopped: ${safe(e)}`); process.exit(1); });
 
-module.exports = { run, ingestCompany, memoryStore };
+module.exports = { run, ingestCompany, memoryStore, trialSymbol };
