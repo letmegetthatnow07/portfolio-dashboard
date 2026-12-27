@@ -408,15 +408,18 @@ async function fetchFmpProfileRatios(symbol, key, needRatios) {
   const out = { industry: prof?.industry || null, sector: prof?.sector || null, marketCapM: cap ? cap / 1e6 : null, pe: pos(ratios?.priceToEarningsRatioTTM ?? ratios?.peRatioTTM), ps: pos(ratios?.priceToSalesRatioTTM) };
   return (out.industry || out.sector || out.marketCapM || out.pe || out.ps) ? out : null;
 }
-async function fetchInputs(symbol, token, fmpKey = null, known = null) {
+async function fetchInputs(symbol, token, fmpKey = null, known = null, at = null) {
   const metric = await finnhub('/stock/metric', { symbol, metric: 'all' }, token);
   const profile = await finnhub('/stock/profile2', { symbol }, token).catch(() => ({}));
   const estimates = await fetchEstimates(symbol, fmpKey);
   const m = { ...(metric?.metric || {}) };
   const p = { ...(profile || {}) };
-  // Only the industry labels are reused. Nothing that moves with the price is ever cached.
-  if (known?.fmpIndustry) p.fmpIndustry = known.fmpIndustry;
-  if (known?.fmpSector) p.fmpSector = known.fmpSector;
+  // Only the industry labels are reused, for under 30 days, with a readable date, a named source, and only while the
+  // first provider still reports the same industry. Nothing that moves with the price is ever cached.
+  const age = known ? (at ? Date.parse(at) : Date.now()) - Date.parse(known.asOf) : NaN;
+  const labelsReused = age >= 0 && age < 30 * DAY_MS && known.source === 'FMP' && known.finnhubIndustry === (p.finnhubIndustry ?? null);
+  if (labelsReused && known.fmpIndustry) p.fmpIndustry = known.fmpIndustry;
+  if (labelsReused && known.fmpSector) p.fmpSector = known.fmpSector;
   const needRatios = posNum(m, 'peTTM', 'peBasicExclExtraTTM', 'peExclExtraTTM') == null && posNum(m, 'psTTM') == null;
   const genericLabel = !p.finnhubIndustry || /^(technology|health ?care|financial services|industrials?|consumer|energy|materials|communications?)$/i.test(String(p.finnhubIndustry).trim());
   if (fmpKey && (needRatios || (genericLabel && !p.fmpIndustry && !p.fmpSector))) {
@@ -432,7 +435,7 @@ async function fetchInputs(symbol, token, fmpKey = null, known = null) {
       }
     }
   }
-  return { metric: m, profile: p, estimates };
+  return { metric: m, profile: p, estimates, labelsReused };
 }
 
 // ── Price bars: Polygon first, FMP as fallback ───────────────────────────────
