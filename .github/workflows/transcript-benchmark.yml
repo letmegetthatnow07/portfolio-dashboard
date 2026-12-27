@@ -1,7 +1,9 @@
 name: Transcript Benchmark
 
-# Runs on the Stage-4 branch only, when benchmark-run.txt changes. Commits its decision file back to that branch.
+# Runs on the Stage-4 branch only: when benchmark-run.txt changes, or from the Run workflow button (choose Stage-4).
+# Commits its decision file back to that branch. Keep this file identical on main and Stage-4.
 on:
+  workflow_dispatch:
   push:
     branches: [Stage-4]
     paths: ['backend/lib/earnings-transcripts/benchmark-run.txt']
@@ -15,6 +17,7 @@ concurrency:
 
 jobs:
   benchmark:
+    if: github.ref_name == 'Stage-4'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
