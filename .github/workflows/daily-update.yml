@@ -97,6 +97,7 @@ jobs:
           REDIS_URL:            ${{ secrets.REDIS_URL }}
           SUPABASE_URL:         ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
           FINNHUB_API_KEY:      ${{ secrets.FINNHUB_API_KEY }}
           POLYGON_API_KEY:      ${{ secrets.POLYGON_API_KEY }}
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
@@ -117,6 +118,7 @@ jobs:
           SEC_API_KEY:          ${{ secrets.SEC_API_KEY }}
           SUPABASE_URL:         ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
           FORCE_RUN: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
         run: npm run update
 
@@ -128,6 +130,7 @@ jobs:
           REDIS_URL:            ${{ secrets.REDIS_URL }}
           SUPABASE_URL:         ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
         run: npm run generate-correlation
 
       # Periodic multibagger thesis check: reads today's quality score and analyses. Only holdings that are due
@@ -144,6 +147,7 @@ jobs:
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
           SUPABASE_URL:          ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY:  ${{ secrets.SUPABASE_SERVICE_KEY }}
+          NEON_DATABASE_URL:  ${{ secrets.NEON_DATABASE_URL }}
           WATCHLIST_MAX_PER_RUN: '60'
           MB_REFRESH_DAYS:       '15'
         run: npm run multibagger
@@ -223,6 +227,7 @@ jobs:
           FINNHUB_API_KEY:      ${{ secrets.FINNHUB_API_KEY }}
           SUPABASE_URL:         ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
           NEWS_SLOT: ${{ github.event.schedule == '30 13 * * 1-5' && '1' || github.event.schedule == '0 17 * * 1-5' && '2' || github.event.schedule == '45 20 * * 1-5' && '3' || '' }}
           FORCE_RUN: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
         run: npm run update:news
@@ -246,6 +251,7 @@ jobs:
           REDIS_URL:            ${{ secrets.REDIS_URL }}
           SUPABASE_URL:         ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
         run: npm run generate-correlation
 
   multibagger-screen:
@@ -273,6 +279,7 @@ jobs:
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
           SUPABASE_URL:          ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY:  ${{ secrets.SUPABASE_SERVICE_KEY }}
+          NEON_DATABASE_URL:  ${{ secrets.NEON_DATABASE_URL }}
           WATCHLIST_MAX_PER_RUN: '60'
           MB_REFRESH_DAYS:       '15'
           FORCE_RUN: ${{ github.event.inputs.run_type == 'screen' && 'true' || 'false' }}
@@ -323,4 +330,5 @@ jobs:
           REDIS_URL:            ${{ secrets.REDIS_URL }}
           SUPABASE_URL:         ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
         run: node scripts/redis-check.js --backup

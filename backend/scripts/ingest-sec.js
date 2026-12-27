@@ -8,6 +8,7 @@ const config = require('../lib/sec/sec-config.json');
 const { secGet, getCik, loadMap } = require('../lib/shared/sec');
 const { PARAMS } = require('../lib/shared/params');
 const { createStore } = require('../lib/evidence-store');
+const { report } = require('../lib/research/limits');
 const { redact } = require('../lib/provider');
 const { listFilings, baseForm } = require('../lib/sec/filings');
 const { factRows } = require('../lib/sec/facts');
@@ -257,7 +258,14 @@ async function main() {
     if (totals.failed || totals.notAtSec || !fundOk) process.exitCode = 1;
     return;
   }
-  const totals = await run({ symbols: await trackedSymbols(), store: createStore() });
+  const store = createStore();
+  const size = await store.usage();
+  if (size.state === 'OK' && report(size.data).pauseLoading) {
+    console.log(`Database nearly full: loading is paused. ${report(size.data).lines.join('; ')}`);
+    process.exitCode = 1;
+    return;
+  }
+  const totals = await run({ symbols: await trackedSymbols(), store });
   if (totals.failed) process.exitCode = 1;
 }
 
