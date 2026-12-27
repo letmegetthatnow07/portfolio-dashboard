@@ -76,3 +76,30 @@ jobs:
           git add -A
           git commit -qm "backup $(date -u +%F)" || exit 0
           git push -q
+
+  # Weekly copy of the research database (Neon). Most of it can be downloaded again; transcripts may not be.
+  research-backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+      BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+    steps:
+      - name: Dump, encrypt
+        id: dump
+        run: |
+          set -euo pipefail
+          if [ -z "$NEON_DATABASE_URL" ]; then echo "No Neon secret yet: nothing to back up"; exit 0; fi
+          if [ "$(date -u +%u)" != "7" ] && [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]; then exit 0; fi
+          sudo apt-get install -y -qq postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq postgresql-client-18
+          /usr/lib/postgresql/18/bin/pg_dump --format=custom "$NEON_DATABASE_URL" \
+            | gpg --batch --symmetric --cipher-algo AES256 --passphrase "$BACKUP_PASSPHRASE" -o research-$(date -u +%F).dump.gpg
+          echo "made=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: steps.dump.outputs.made == 'true'
+        with:
+          name: encrypted-research-backup
+          path: research-*.dump.gpg
+          retention-days: 90
