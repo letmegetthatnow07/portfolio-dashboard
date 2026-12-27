@@ -1,40 +1,42 @@
 {
-  "decision": "PROCEED",
-  "share": 1,
+  "decision": "PENDING",
+  "share": 0,
   "counts": {
     "quarters": 28,
-    "retrieved": 28,
+    "retrieved": 0,
     "explained": 0,
     "presentationOnly": 0,
     "missing": 0,
     "mismatch": 0,
     "pageMissing": 0,
-    "deferred": 0
+    "deferred": 28
   },
-  "reasons": [],
-  "rules": "1a44858e5b1f",
-  "startedAt": "2026-12-27T01:33:00.005Z",
-  "checkedAt": "2026-12-27T01:33:00.005Z",
+  "reasons": [
+    "28 quarter(s) still to read"
+  ],
+  "rules": "0d4e78c73aba",
+  "startedAt": "2026-12-27T17:10:48.814Z",
+  "checkedAt": "2026-12-27T17:10:48.814Z",
   "companyCount": 7,
   "companies": [
     {
       "id": "57e72f9e5fde88c1",
       "outcomes": [
         {
-          "outcome": "RETRIEVED",
-          "reason": null
+          "outcome": "DEFERRED",
+          "reason": "equibles cap of 70 reached"
         },
         {
-          "outcome": "RETRIEVED",
-          "reason": null
+          "outcome": "DEFERRED",
+          "reason": "equibles cap of 70 reached"
         },
         {
-          "outcome": "RETRIEVED",
-          "reason": null
+          "outcome": "DEFERRED",
+          "reason": "equibles cap of 70 reached"
         },
         {
-          "outcome": "RETRIEVED",
-          "reason": null
+          "outcome": "DEFERRED",
+          "reason": "equibles cap of 70 reached"
         }
       ]
     },
@@ -42,20 +44,20 @@
       "id": "8f9ca64b3ac1e892",
       "outcomes": [
         {
-          "outcome": "RETRIEVED",
-          "reason": null
+          "outcome": "DEFERRED",
+          "reason": "equibles cap of 70 reached"
         },
         {
-          "outcome": "RETRIEVED",
-          "reason": null
+          "outcome": "DEFERRED",
+          "reason": "equibles cap of 70 reached"
         },
         {
-          "outcome": "RETRIEVED",
-          "reason": null
+          "outcome": "DEFERRED",
+          "reason": "equibles cap of 70 reached"
         },
         {
-          "outcome": "RETRIEVED",
-          "reason": null
+          "outcome": "DEFERRED",
+          "reason": "equibles cap of 70 reached"
         }
       ]
     },
@@ -63,20 +65,20 @@
       "id": "9c36e6ee91abfc1e",
       "outcomes": [
         {
-          "outcome": "RETRIEVED",
-          "reason": null
+          "outcome": "DEFERRED",
+          "reason": "equibles cap of 70 reached"
         },
         {
-          "outcome": "RETRIEVED",
-          "reason": null
+          "outcome": "DEFERRED",
+          "reason": "equibles cap of 70 reached"
         },
         {
-          "outcome": "RETRIEVED",
-          "reason": null
+          "outcome": "DEFERRED",
+          "reason": "equibles cap of 70 reached"
         },
         {
-          "outcome": "RETRIEVED",
-          "reason": null
+          "outcome": "DEFERRED",
+          "reason": "equibles cap of 70 reached"
         }
       ]
     },
@@ -84,20 +86,20 @@
       "id": "a6ef5b8c0033eeff",
       "outcomes": [
         {
-          "outcome": "RETRIEVED",
-          "reason": null
+          "outcome": "DEFERRED",
+          "reason": "equibles cap of 70 reached"
         },
         {
-          "outcome": "RETRIEVED",
-          "reason": null
+          "outcome": "DEFERRED",
+          "reason": "equibles cap of 70 reached"
         },
         {
-          "outcome": "RETRIEVED",
-          "reason": null
+          "outcome": "DEFERRED",
+          "reason": "equibles cap of 70 reached"
         },
         {
-          "outcome": "RETRIEVED",
-          "reason": null
+          "outcome": "DEFERRED",
+          "reason": "equibles cap of 70 reached"
         }
       ]
     },
@@ -105,20 +107,20 @@
       "id": "ade62752b2a66d3c",
       "outcomes": [
         {
-          "outcome": "RETRIEVED",
-          "reason": "same_company_other_ticker"
+          "outcome": "DEFERRED",
+          "reason": "equibles cap of 70 reached"
         },
         {
-          "outcome": "RETRIEVED",
-          "reason": "same_company_other_ticker"
+          "outcome": "DEFERRED",
+          "reason": "equibles cap of 70 reached"
         },
         {
-          "outcome": "RETRIEVED",
-          "reason": "same_company_other_ticker"
+          "outcome": "DEFERRED",
+          "reason": "equibles cap of 70 reached"
         },
         {
-          "outcome": "RETRIEVED",
-          "reason": "same_company_other_ticker"
+          "outcome": "DEFERRED",
+          "reason": "equibles cap of 70 reached"
         }
       ]
     },
@@ -126,20 +128,20 @@
       "id": "e9fd3d2be37235b9",
       "outcomes": [
         {
-          "outcome": "RETRIEVED",
-          "reason": null
+          "outcome": "DEFERRED",
+          "reason": "equibles cap of 70 reached"
         },
         {
-          "outcome": "RETRIEVED",
-          "reason": null
+          "outcome": "DEFERRED",
+          "reason": "equibles cap of 70 reached"
         },
         {
-          "outcome": "RETRIEVED",
-          "reason": null
+          "outcome": "DEFERRED",
+          "reason": "equibles cap of 70 reached"
         },
         {
-          "outcome": "RETRIEVED",
-          "reason": null
+          "outcome": "DEFERRED",
+          "reason": "equibles cap of 70 reached"
         }
       ]
     },
@@ -147,23 +149,24 @@
       "id": "f1a041c92f1c7cc4",
       "outcomes": [
         {
-          "outcome": "RETRIEVED",
-          "reason": null
+          "outcome": "DEFERRED",
+          "reason": "equibles cap of 70 reached"
         },
         {
-          "outcome": "RETRIEVED",
-          "reason": null
+          "outcome": "DEFERRED",
+          "reason": "equibles cap of 70 reached"
         },
         {
-          "outcome": "RETRIEVED",
-          "reason": null
+          "outcome": "DEFERRED",
+          "reason": "equibles cap of 70 reached"
         },
         {
-          "outcome": "RETRIEVED",
-          "reason": null
+          "outcome": "DEFERRED",
+          "reason": "equibles cap of 70 reached"
         }
       ]
     }
   ],
-  "requests": 35
+  "requests": 7,
+  "skippedUnverified": 0
 }
