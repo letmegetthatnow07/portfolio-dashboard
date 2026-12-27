@@ -3,7 +3,7 @@
 const { createStore } = require('../lib/evidence-store');
 const { plan, decide } = require('../lib/research/registry');
 const { report } = require('../lib/research/limits');
-const { adapter } = require('../lib/research/neon');
+const { adapter, connectionString } = require('../lib/research/neon');
 const { runCleanup, moveResearch } = require('../scripts/storage-maintenance');
 let pass = 0, fail = 0;
 const t = (ok, name, x) => { ok ? pass++ : (fail++, console.log('FAIL', name, JSON.stringify(x) ?? '')); };
@@ -76,6 +76,11 @@ const row = (symbol, extra) => ({ symbol, status: 'ACTIVE', ever_held: false, ti
   t(await a.remove('financial_facts', {}).then(() => false, () => true), 'never deletes a whole table');
   t(await a.select('x; drop', {}).then(() => false, () => true), 'bad table name refused');
   t(report({ home: 'neon', neon: 0.9 * 1073741824, supabase: null }).pauseLoading && report({ home: 'neon', neon: null, supabase: null }).lines[0].includes('unknown'), 'pause when nearly full; unknown stays unknown');
+
+  const url = 'postgresql://u:p@host/db?sslmode=require';
+  t(connectionString(`psql '${url}'`) === url && connectionString(` ${url}\n`) === url, 'pasted psql form is accepted');
+  const refused = v => { try { connectionString(v); return false; } catch (e) { return !e.message.includes('secretpw'); } };
+  t(refused('secretpw') && refused('postgresql://u:****@host/db'), 'bad or hidden values refused without echoing them');
 
   console.log(fail ? `FAILED ${fail}` : `OK: ${pass} research-store tests passed`);
   process.exit(fail ? 1 : 0);

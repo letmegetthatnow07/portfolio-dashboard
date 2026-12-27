@@ -42,6 +42,14 @@ function adapter(run) {
   };
 }
 
+/** Takes the address out of whatever was pasted (Neon also offers it wrapped as: psql '...'). Never echoes it. */
+function connectionString(pasted) {
+  const found = String(pasted).match(/postgres(?:ql)?:\/\/[^\s'"]+/);
+  if (!found) throw new Error('NEON_DATABASE_URL is not a connection string: it must contain postgresql://');
+  if (/:\*+@/.test(found[0])) throw new Error('NEON_DATABASE_URL has a hidden password (****): copy it with the password shown');
+  return found[0];
+}
+
 /** null when no connection string is set. The driver is loaded only when first used. */
 function neonAdapter(url = process.env.NEON_DATABASE_URL) {
   if (!url) return null;
@@ -49,11 +57,11 @@ function neonAdapter(url = process.env.NEON_DATABASE_URL) {
   return adapter((text, values) => {
     if (!pool) {
       const { Pool } = require('pg');
-      pool = new Pool({ connectionString: url, max: 3, allowExitOnIdle: true });
+      pool = new Pool({ connectionString: connectionString(url), max: 3, allowExitOnIdle: true });
       pool.on('error', () => {});                                        // an idle connection Neon closed is not a failure
     }
     return pool.query(text, values);
   });
 }
 
-module.exports = { adapter, neonAdapter };
+module.exports = { adapter, neonAdapter, connectionString };
