@@ -25,6 +25,8 @@ const { getCik, secGet } = require('../lib/shared/sec');
 const { peerComparison } = require('../lib/sec/peers');
 const { PARAMS } = require('../lib/shared/params');
 const fs = require('fs');
+const { evaluateThesis } = require('../lib/thesis');
+const { createStore } = require('../lib/evidence-store');
 const COHORT_BUDGET_MS = 10 * 60000;
 const MIN_VALID_PEERS = 4;                                        // plan, Stage 1: fewer comparable companies means unknown
 const path = require('path');
@@ -195,7 +197,19 @@ async function main() {
   }
 
   // TRIAL: every filer with the same SEC industry code, without the company itself. Recorded only; no verdict reads it.
-  const peerCache = new Map(), cohortRows = [];
+  const peerCache = new Map(), cohortRows = [], thesisRows = [];
+  const store = createStore();
+
+  // TRIAL: kill criteria from stored SEC facts, for holdings and passing names. Recorded only; no verdict reads it.
+  async function thesisCheck(symbol, result, held) {
+    if (!held && result.status !== 'PASS') return;
+    try {
+      const facts = await store.query('financial_facts', { eq: { symbol } });
+      const out = evaluateThesis(facts.state === 'OK' ? facts.data : [], result, RUN_AT.slice(0, 10));
+      thesisRows.push({ symbol, ...out, factsState: facts.state });
+      if (facts.state !== 'FAILED') await store.saveSnapshot({ kind: 'thesis', symbol, as_of: `${RUN_AT.slice(0, 10)}T00:00:00Z`, payload: out });
+    } catch (e) { console.warn(`  thesis check ${symbol}: ${e.message}`); }
+  }
   let cohortMs = 0;                                              // the trial may use at most this much of the job
   async function cohortReading(symbol) {
     if (cohortMs > COHORT_BUDGET_MS) return { state: 'SKIPPED', reason: 'time budget for the trial used up' };
@@ -266,6 +280,7 @@ async function main() {
     if (!due) { newPortfolio[s.symbol] = prev; skippedFresh++; continue; }
     try {
       const out = await runOne(s.symbol, s, 'portfolio', prev, held, filing, earnings, surprises);
+      if (out.result) await thesisCheck(s.symbol, out.result, held);
       if (out.result) { newPortfolio[s.symbol] = out.result; checked++; console.log('  ' + line(out.result)); }
     } catch (e) {
       console.warn(`  ${s.symbol}: failed (${e.message}) — keeping previous result, marked stale`);
@@ -294,6 +309,7 @@ async function main() {
       const surprises = parse(await redis.get(`earnings_surprise_${e.symbol}`));
       const out = await runOne(e.symbol, null, 'watchlist', prev, false, filing, earnings, surprises);
       blob.watchlist[e.symbol] = out.result;
+      await thesisCheck(e.symbol, out.result, false);
       updates[e.symbol] = { status: mb.statusOf(out.result), screenedAt: out.result.asOf, name: out.result.name, stale: false };
       console.log('  ' + line(out.result));
     } catch (err) {
@@ -315,8 +331,15 @@ async function main() {
       try {
         fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, ['### Comparison groups: current list against automatic (trial, not used)', '',
           '| Stock | List median growth | Companies | Automatic median growth | Companies | Confidence |', '|---|---|---|---|---|---|',
-          ...cohortRows.map(r => `| ${r.symbol} | ${pc(r.listed)} | ${r.listCount ?? '-'} | ${r.cohort.state === 'OK' ? pc(r.cohort.medianRevenueGrowth) : r.cohort.state} | ${r.cohort.count ?? '-'} | ${r.cohort.confidence || r.cohort.reason || '-'} |`), '', ''].join('\n'));
+          ...[...new Map(cohortRows.map(r => [r.symbol, r])).values()].map(r => `| ${r.symbol} | ${pc(r.listed)} | ${r.listCount ?? '-'} | ${r.cohort.state === 'OK' ? pc(r.cohort.medianRevenueGrowth) : r.cohort.state} | ${r.cohort.count ?? '-'} | ${r.cohort.confidence || r.cohort.reason || '-'} |`), '', ''].join('\n'));
       } catch (e) { console.warn(`  comparison summary not written: ${e.message}`); }
+    }
+    if (thesisRows.length && process.env.GITHUB_STEP_SUMMARY) {
+      try {
+        fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, ['### What would break the thesis (trial, changes no verdict)', '',
+          '| Stock | State | Broken or watch | Could not check |', '|---|---|---|---|',
+          ...[...new Map(thesisRows.map(r => [r.symbol, r])).values()].map(r => `| ${r.symbol} | ${r.state} | ${r.rules.filter(x => x.state === 'BROKEN' || x.state === 'WATCH').map(x => `${x.id}${x.detail ? ` (${x.detail})` : ''}`).join(', ') || '-'} | ${r.rules.filter(x => x.state === 'UNVERIFIED' || x.state === 'INSUFFICIENT_HISTORY').map(x => x.id).join(', ') || '-'} |`), '', ''].join('\n'));
+      } catch (e) { console.warn(`  thesis summary not written: ${e.message}`); }
     }
     blob.runStats = { at: new Date().toISOString(), mode: FORCE ? 'force' : ONLY ? `only:${ONLY}` : WATCHLIST_ONLY ? 'watchlist-only' : 'scheduled',
       portfolioChecked: checked, portfolioNotDue: skippedFresh, watchlistScreened: queue.length, failed: runFailures.length,

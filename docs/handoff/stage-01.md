@@ -34,3 +34,9 @@ Sector metric and 4 peers, persistence on new data only, ADR conversion, bear-ca
 - Industry labels: reused only if under 30 days old, dated sensibly, from FMP and the first provider's industry is unchanged. Kept in Redis (a refetchable cache).
 - TRIAL: the run summary shows an automatic comparison (same SEC industry code, company excluded, at least 4). It reads lib/sec/peers.js (not edited). No verdict uses it. The live gate keeps its lists and 3-company minimum.
 - Gap: sector-break history lives only in Redis (sector_fundamentals); storage-decisions.md gives it no permanent home.
+
+## Part 6
+- TRIAL: lib/thesis.js with config/thesis-rules.json. Reads financial_facts through evidence-store; writes analytics_snapshots kind 'thesis' (not the theses table yet). No verdict reads it.
+- Not defined: a revenue-growth floor per business type. Not wired: going concern / non-reliance text.
+- Owner's decision: the two fixed comparison lists stay.
+- Shared files: docs/formulas/registry.json and registry.md (MB-THESIS, approved).

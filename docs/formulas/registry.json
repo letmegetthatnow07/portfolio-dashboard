@@ -2214,6 +2214,76 @@
      "expected": false
     }
    ]
+  },
+  {
+   "id": "MB-THESIS",
+   "version": 1,
+   "name": "evaluateThesis",
+   "statement": "Kill criteria from stored SEC facts and the screen result (trial)",
+   "inputs": "financial_facts rows, screen result, asOf; thresholds in config/thesis-rules.json",
+   "output": "state INTACT, WATCH, BROKEN or UNVERIFIED, with one line per rule",
+   "onMissing": "UNVERIFIED or INSUFFICIENT_HISTORY",
+   "owner": "Stage 1",
+   "module": "lib/thesis",
+   "function": "evaluateThesis",
+   "fixtures": [
+    {
+     "id": "MB-THESIS-F1",
+     "args": [
+      [],
+      {
+       "qualityGate": {
+        "state": "PASS"
+       },
+       "thesis": {
+        "brokenReasons": []
+       }
+      },
+      "2026-12-27"
+     ],
+     "expected": {
+      "state": "UNVERIFIED",
+      "rules": [
+       {
+        "id": "gross_margin",
+        "state": "INSUFFICIENT_HISTORY",
+        "detail": null
+       },
+       {
+        "id": "free_cash_turned_negative",
+        "state": "INSUFFICIENT_HISTORY",
+        "detail": null
+       },
+       {
+        "id": "share_count",
+        "state": "UNVERIFIED",
+        "detail": "no recent share count"
+       },
+       {
+        "id": "interest_cover",
+        "state": "UNVERIFIED",
+        "detail": "interest or operating profit not available"
+       },
+       {
+        "id": "quality_gate",
+        "state": "INTACT",
+        "detail": null
+       },
+       {
+        "id": "screen_breaks",
+        "state": "INTACT",
+        "detail": null
+       }
+      ],
+      "notChecked": [
+       "revenue_floor",
+       "going_concern"
+      ],
+      "rulesVersion": 1,
+      "asOf": "2026-12-27"
+     }
+    }
+   ]
   }
  ],
  "excluded": [
