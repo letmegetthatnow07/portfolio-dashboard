@@ -1,0 +1,171 @@
+{
+  "decision": "REJECT",
+  "share": 0.8571,
+  "counts": {
+    "quarters": 28,
+    "retrieved": 24,
+    "explained": 0,
+    "presentationOnly": 0,
+    "missing": 0,
+    "mismatch": 4,
+    "pageMissing": 0,
+    "deferred": 0
+  },
+  "reasons": [
+    "4 company or period mismatch(es)"
+  ],
+  "rules": "dd2f9733dcc2",
+  "startedAt": "2026-12-27T01:25:28.432Z",
+  "checkedAt": "2026-12-27T01:25:28.432Z",
+  "companyCount": 7,
+  "companies": [
+    {
+      "id": "57e72f9e5fde88c1",
+      "outcomes": [
+        {
+          "outcome": "RETRIEVED",
+          "reason": null
+        },
+        {
+          "outcome": "RETRIEVED",
+          "reason": null
+        },
+        {
+          "outcome": "RETRIEVED",
+          "reason": null
+        },
+        {
+          "outcome": "RETRIEVED",
+          "reason": null
+        }
+      ]
+    },
+    {
+      "id": "8f9ca64b3ac1e892",
+      "outcomes": [
+        {
+          "outcome": "RETRIEVED",
+          "reason": null
+        },
+        {
+          "outcome": "RETRIEVED",
+          "reason": null
+        },
+        {
+          "outcome": "RETRIEVED",
+          "reason": null
+        },
+        {
+          "outcome": "RETRIEVED",
+          "reason": null
+        }
+      ]
+    },
+    {
+      "id": "9c36e6ee91abfc1e",
+      "outcomes": [
+        {
+          "outcome": "RETRIEVED",
+          "reason": null
+        },
+        {
+          "outcome": "RETRIEVED",
+          "reason": null
+        },
+        {
+          "outcome": "RETRIEVED",
+          "reason": null
+        },
+        {
+          "outcome": "RETRIEVED",
+          "reason": null
+        }
+      ]
+    },
+    {
+      "id": "a6ef5b8c0033eeff",
+      "outcomes": [
+        {
+          "outcome": "RETRIEVED",
+          "reason": null
+        },
+        {
+          "outcome": "RETRIEVED",
+          "reason": null
+        },
+        {
+          "outcome": "RETRIEVED",
+          "reason": null
+        },
+        {
+          "outcome": "RETRIEVED",
+          "reason": null
+        }
+      ]
+    },
+    {
+      "id": "ade62752b2a66d3c",
+      "outcomes": [
+        {
+          "outcome": "MISMATCH",
+          "reason": "company"
+        },
+        {
+          "outcome": "MISMATCH",
+          "reason": "company"
+        },
+        {
+          "outcome": "MISMATCH",
+          "reason": "company"
+        },
+        {
+          "outcome": "MISMATCH",
+          "reason": "company"
+        }
+      ]
+    },
+    {
+      "id": "e9fd3d2be37235b9",
+      "outcomes": [
+        {
+          "outcome": "RETRIEVED",
+          "reason": null
+        },
+        {
+          "outcome": "RETRIEVED",
+          "reason": null
+        },
+        {
+          "outcome": "RETRIEVED",
+          "reason": null
+        },
+        {
+          "outcome": "RETRIEVED",
+          "reason": null
+        }
+      ]
+    },
+    {
+      "id": "f1a041c92f1c7cc4",
+      "outcomes": [
+        {
+          "outcome": "RETRIEVED",
+          "reason": null
+        },
+        {
+          "outcome": "RETRIEVED",
+          "reason": null
+        },
+        {
+          "outcome": "RETRIEVED",
+          "reason": null
+        },
+        {
+          "outcome": "RETRIEVED",
+          "reason": null
+        }
+      ]
+    }
+  ],
+  "requests": 35
+}
