@@ -21,7 +21,14 @@
  * Writes: Redis multibagger_screen, watchlist (statuses), sector_health, sector_fundamentals
  * ETFs are skipped: this screen is for individual operating companies only.
  */
-const { getCik } = require('../lib/shared/sec');
+const { getCik, secGet } = require('../lib/shared/sec');
+const { peerComparison } = require('../lib/sec/peers');
+const { PARAMS } = require('../lib/shared/params');
+const fs = require('fs');
+const { evaluateThesis } = require('../lib/thesis');
+const { createStore } = require('../lib/evidence-store');
+const COHORT_BUDGET_MS = 10 * 60000;
+const MIN_VALID_PEERS = 4;                                        // plan, Stage 1: fewer comparable companies means unknown
 const path = require('path');
 require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
 const { createClient } = require('redis');
@@ -139,7 +146,7 @@ async function main() {
   async function ensureSectorFund(etf, members = mb.constituentsFor(etf), cacheKey = etf) {
     const fc = sectorFund.data[cacheKey];
     const group = [...members].sort().join();                  // which companies the reading was built from
-    if (fc && fc.group === group && Date.now() - new Date(fc.asOf).getTime() < 7 * DAY) return fc.assessment;
+    if (fc && fc.group === group && Date.parse(RUN_AT) - new Date(fc.asOf).getTime() < 7 * DAY) return fc.assessment;
     const metrics = [];
     for (const sym of members) {
       try { const j = await mb.finnhub('/stock/metric', { symbol: sym, metric: 'all' }, token); if (j?.metric) metrics.push(j.metric); } catch (e) { console.warn(`  sector ${etf}/${sym}: ${e.message}`); }
@@ -148,9 +155,9 @@ async function main() {
     const history = fc?.history || [...(sectorFund.data[etf]?.history || [])];   // a new own-excluded group keeps the group's past readings
     const assessment = mb.assessSectorFundamentals(metrics, history, { cyclical: mb.isCyclicalKey(etf), asOf: RUN_AT });
     if (assessment && assessment.label !== 'UNKNOWN') {
-      history.push({ asOf: new Date().toISOString(), medFwdEps: assessment.medFwdEps ?? null, medRevYoY: assessment.medRevYoY ?? null, rawBroken: !!assessment.rawBroken, sig: assessment.sig });
+      history.push({ asOf: RUN_AT, medFwdEps: assessment.medFwdEps ?? null, medRevYoY: assessment.medRevYoY ?? null, rawBroken: !!assessment.rawBroken, sig: assessment.sig });
     }
-    sectorFund.data[cacheKey] = { asOf: new Date().toISOString(), group, assessment, history: history.slice(-30) };
+    sectorFund.data[cacheKey] = { asOf: RUN_AT, group, assessment, history: history.slice(-30) };
     return assessment;
   }
   // Sector PRICE leg (daily) + fundamentals leg (weekly) -> one cached entry per ETF.
@@ -158,9 +165,9 @@ async function main() {
   async function ensureSector(etf) {
     if (!etf) return;
     const hit = sectorCache.data[etf];
-    if (hit && Date.now() - new Date(hit.asOf).getTime() < DAY) { sectorData[etf] = hit; return; }
-    const keep = hit?.price && hit.priceAsOf && Date.now() - new Date(hit.priceAsOf).getTime() < PRICE_MAX_AGE_MS;
-    const entry = { asOf: new Date().toISOString(), price: keep ? hit.price : null, priceAsOf: keep ? hit.priceAsOf : null, fund: null };
+    if (hit && Date.parse(RUN_AT) - new Date(hit.asOf).getTime() < DAY) { sectorData[etf] = hit; return; }
+    const keep = hit?.price && hit.priceAsOf && Date.parse(RUN_AT) - new Date(hit.priceAsOf).getTime() < PRICE_MAX_AGE_MS;
+    const entry = { asOf: RUN_AT, price: keep ? hit.price : null, priceAsOf: keep ? hit.priceAsOf : null, fund: null };
     if (polyKey || fmpKey) {
       try {
         if (!spyBars) {
@@ -171,7 +178,7 @@ async function main() {
         if (e) {
           if (e.source === 'polygon') await mb.sleep(POLY_SLEEP_MS);
           const p = mb.assessSectorPrice(e.bars, spyBars);
-          if (p) { entry.price = p; entry.priceAsOf = new Date().toISOString(); }
+          if (p) { entry.price = p; entry.priceAsOf = RUN_AT; }
         }
       } catch (e) { console.warn(`  sector ${etf} price: ${e.message}`); }
     }
@@ -189,19 +196,52 @@ async function main() {
     return { ...sectorData, [key]: { ...sectorData[key], fund } };
   }
 
+  // TRIAL: every filer with the same SEC industry code, without the company itself. Recorded only; no verdict reads it.
+  const peerCache = new Map(), cohortRows = [], thesisRows = [];
+  const store = createStore();
+
+  // TRIAL: kill criteria from stored SEC facts, for holdings and passing names. Recorded only; no verdict reads it.
+  async function thesisCheck(symbol, result, held) {
+    if (!held && result.status !== 'PASS') return;
+    try {
+      const facts = await store.query('financial_facts', { eq: { symbol } });
+      const out = evaluateThesis(facts.state === 'OK' ? facts.data : [], result, RUN_AT.slice(0, 10));
+      thesisRows.push({ symbol, ...out, factsState: facts.state });
+      if (facts.state !== 'FAILED') await store.saveSnapshot({ kind: 'thesis', symbol, as_of: `${RUN_AT.slice(0, 10)}T00:00:00Z`, payload: out });
+    } catch (e) { console.warn(`  thesis check ${symbol}: ${e.message}`); }
+  }
+  let cohortMs = 0;                                              // the trial may use at most this much of the job
+  async function cohortReading(symbol) {
+    if (cohortMs > COHORT_BUDGET_MS) return { state: 'SKIPPED', reason: 'time budget for the trial used up' };
+    const began = Date.now();
+    try {
+      const cik = await getCik(symbol, { redis });
+      if (!cik) return { state: 'UNKNOWN', reason: 'no SEC company number' };
+      const sic = (await secGet(`https://data.sec.gov/submissions/CIK${cik}.json`, { timeout: 20000 })).data?.sic;
+      const p = await peerComparison({ cik, sic, asOf: RUN_AT.slice(0, 10) }, { minPeers: MIN_VALID_PEERS, cache: peerCache });
+      if (p.state !== 'OK') return { state: p.state, reason: p.reason, count: p.count ?? null, sic };
+      return { state: 'OK', sic, quarter: p.quarter, count: p.growth.count, medianRevenueGrowth: p.growth.median,
+        confidence: p.growth.count >= PARAMS.peers.minPeers ? 'NORMAL' : 'LOW' };
+    } catch (e) {
+      return { state: 'FAILED', reason: e.response?.status ? `SEC answered ${e.response.status}` : e.message };
+    } finally { cohortMs += Date.now() - began; }
+  }
+
   async function runOne(symbol, stock, source, prev, held, filing, earnings, surprises) {
-    const known = labels[symbol] && Date.parse(RUN_AT) - Date.parse(labels[symbol].asOf) < 30 * DAY ? labels[symbol] : null;
-    const inputs = await mb.fetchInputs(symbol, token, fmpKey, known);
-    const { fmpIndustry, fmpSector } = inputs.profile;
-    if (!known && (fmpIndustry || fmpSector)) {
-      labels[symbol] = { asOf: RUN_AT, fmpIndustry, fmpSector };
+    const { labelsReused, ...inputs } = await mb.fetchInputs(symbol, token, fmpKey, labels[symbol], RUN_AT);
+    const { fmpIndustry, fmpSector, finnhubIndustry = null } = inputs.profile;
+    if (!labelsReused && (fmpIndustry || fmpSector)) {
+      labels[symbol] = { asOf: RUN_AT, source: 'FMP', finnhubIndustry, fmpIndustry, fmpSector };
       try { await redis.set('industry_labels', JSON.stringify(labels)); } catch (e) { console.warn(`  industry labels not saved: ${e.message}`); }
     }
     if (mb.isEtfProfile(inputs.profile)) return { result: mb.screen({ symbol, profile: inputs.profile, isETF: true, source, held }) };   // consistent NOT_APPLICABLE in every store
+    const cohort = mb.isEtfProfile(inputs.profile) ? null : await cohortReading(symbol);
     const sectorKey = mb.sectorKeyFor(stock?.industry, stock?.sector, inputs.profile.finnhubIndustry, inputs.profile.fmpIndustry, inputs.profile.fmpSector);
     await ensureSector(sectorKey);
     const args = { asOf: RUN_AT, symbol, ...inputs, stock, filing, earnings, sectorHealth: await sectorHealthFor(symbol, sectorKey), surprises, prev, source, held };
     let result = mb.screen(args);
+    const listFund = args.sectorHealth?.[sectorKey]?.fund;
+    if (cohort) cohortRows.push({ symbol, listed: listFund?.medRevYoY ?? null, listCount: listFund?.validRev ?? null, cohort });
     // A passing name with no stored price trend gets it from daily bars (same per-run cap as the timing overlay).
     if (result.status === 'PASS' && result.timing === 'UNVERIFIED' && timingLeft > 0) {
       try {
@@ -240,6 +280,7 @@ async function main() {
     if (!due) { newPortfolio[s.symbol] = prev; skippedFresh++; continue; }
     try {
       const out = await runOne(s.symbol, s, 'portfolio', prev, held, filing, earnings, surprises);
+      if (out.result) await thesisCheck(s.symbol, out.result, held);
       if (out.result) { newPortfolio[s.symbol] = out.result; checked++; console.log('  ' + line(out.result)); }
     } catch (e) {
       console.warn(`  ${s.symbol}: failed (${e.message}) — keeping previous result, marked stale`);
@@ -268,6 +309,7 @@ async function main() {
       const surprises = parse(await redis.get(`earnings_surprise_${e.symbol}`));
       const out = await runOne(e.symbol, null, 'watchlist', prev, false, filing, earnings, surprises);
       blob.watchlist[e.symbol] = out.result;
+      await thesisCheck(e.symbol, out.result, false);
       updates[e.symbol] = { status: mb.statusOf(out.result), screenedAt: out.result.asOf, name: out.result.name, stale: false };
       console.log('  ' + line(out.result));
     } catch (err) {
@@ -284,6 +326,21 @@ async function main() {
   blob.watchlist = Object.fromEntries(Object.entries(blob.watchlist).filter(([sym]) => fresh.entries.some(e => e.symbol === sym)));
   {
     const _all = [...Object.values(blob.portfolio), ...Object.values(blob.watchlist)].filter(Boolean);
+    if (cohortRows.length && process.env.GITHUB_STEP_SUMMARY) {
+      const pc = v => (v == null ? '-' : `${(100 * v).toFixed(1)}%`);
+      try {
+        fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, ['### Comparison groups: current list against automatic (trial, not used)', '',
+          '| Stock | List median growth | Companies | Automatic median growth | Companies | Confidence |', '|---|---|---|---|---|---|',
+          ...[...new Map(cohortRows.map(r => [r.symbol, r])).values()].map(r => `| ${r.symbol} | ${pc(r.listed)} | ${r.listCount ?? '-'} | ${r.cohort.state === 'OK' ? pc(r.cohort.medianRevenueGrowth) : r.cohort.state} | ${r.cohort.count ?? '-'} | ${r.cohort.confidence || r.cohort.reason || '-'} |`), '', ''].join('\n'));
+      } catch (e) { console.warn(`  comparison summary not written: ${e.message}`); }
+    }
+    if (thesisRows.length && process.env.GITHUB_STEP_SUMMARY) {
+      try {
+        fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, ['### What would break the thesis (trial, changes no verdict)', '',
+          '| Stock | State | Broken or watch | Could not check |', '|---|---|---|---|',
+          ...[...new Map(thesisRows.map(r => [r.symbol, r])).values()].map(r => `| ${r.symbol} | ${r.state} | ${r.rules.filter(x => x.state === 'BROKEN' || x.state === 'WATCH').map(x => `${x.id}${x.detail ? ` (${x.detail})` : ''}`).join(', ') || '-'} | ${r.rules.filter(x => x.state === 'UNVERIFIED' || x.state === 'INSUFFICIENT_HISTORY').map(x => x.id).join(', ') || '-'} |`), '', ''].join('\n'));
+      } catch (e) { console.warn(`  thesis summary not written: ${e.message}`); }
+    }
     blob.runStats = { at: new Date().toISOString(), mode: FORCE ? 'force' : ONLY ? `only:${ONLY}` : WATCHLIST_ONLY ? 'watchlist-only' : 'scheduled',
       portfolioChecked: checked, portfolioNotDue: skippedFresh, watchlistScreened: queue.length, failed: runFailures.length,
       stale: _all.filter(r => r.stale).length, noData: _all.filter(r => r.status === 'NO_DATA').length };

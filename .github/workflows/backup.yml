@@ -76,3 +76,23 @@ jobs:
           git add -A
           git commit -qm "backup $(date -u +%F)" || exit 0
           git push -q
+
+  # Research database (Neon): weekly encrypted copy, restored into a throwaway server to prove it works.
+  # A missing secret fails the run every night, so "no backup" cannot go unnoticed.
+  research-backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+      BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dump, restore test, encrypt
+        id: dump
+        run: bash backend/scripts/research-backup.sh
+      - uses: actions/upload-artifact@v4
+        if: steps.dump.outputs.made == 'true'
+        with:
+          name: encrypted-research-backup
+          path: research-*.dump.gpg
+          retention-days: 90

@@ -1,7 +1,7 @@
 name: SEC Filings Ingest
 
-# Stage 3. A push to the Stage-3 branch runs a TRIAL (reads SEC, writes nothing).
-# On main it runs every 3 hours on weekdays and saves to Supabase.
+# A push to the "storage" branch runs a TRIAL (reads SEC, saves nothing) and checks the Neon connection.
+# On main it runs every 3 hours on weekdays: storage upkeep first, then the SEC load.
 on:
   schedule:
     - cron: '20 */3 * * 1-5'
@@ -12,8 +12,8 @@ on:
         type: boolean
         default: false
   push:
-    branches: [Stage-3]
-    paths: ['backend/lib/sec/**', 'backend/scripts/ingest-sec.js', '.github/workflows/sec-ingest.yml']
+    branches: [storage]
+    paths: ['backend/lib/sec/**', 'backend/lib/research/**', 'backend/scripts/**', '.github/workflows/sec-ingest.yml']
 
 permissions:
   contents: read
@@ -34,6 +34,21 @@ jobs:
       - name: Install backend dependencies (exactly the lockfile)
         working-directory: backend
         run: npm ci
+      - name: Check the Neon connection
+        if: github.event_name == 'push'
+        working-directory: backend
+        env:
+          NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+        run: node scripts/storage-maintenance.js --check
+      - name: Storage upkeep (move to Neon once, stock memory, cleanup, sizes)
+        if: github.event_name != 'push' && !inputs.trial
+        working-directory: backend
+        env:
+          REDIS_URL: ${{ secrets.REDIS_URL }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+        run: node scripts/storage-maintenance.js
       - name: Ingest SEC data
         working-directory: backend
         env:
@@ -43,4 +58,5 @@ jobs:
           REDIS_URL: ${{ (github.event_name != 'push' && !inputs.trial) && secrets.REDIS_URL || '' }}
           SUPABASE_URL: ${{ (github.event_name != 'push' && !inputs.trial) && secrets.SUPABASE_URL || '' }}
           SUPABASE_SERVICE_KEY: ${{ (github.event_name != 'push' && !inputs.trial) && secrets.SUPABASE_SERVICE_KEY || '' }}
+          NEON_DATABASE_URL: ${{ (github.event_name != 'push' && !inputs.trial) && secrets.NEON_DATABASE_URL || '' }}
         run: node scripts/ingest-sec.js
