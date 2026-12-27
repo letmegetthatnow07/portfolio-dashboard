@@ -37,6 +37,7 @@ jobs:
           REDIS_URL: ${{ secrets.REDIS_URL }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          SEC_CONTACT_EMAIL: ${{ secrets.SEC_CONTACT_EMAIL }}
         run: node scripts/benchmark-transcripts.js
       - name: Save the decision file
         if: always()
