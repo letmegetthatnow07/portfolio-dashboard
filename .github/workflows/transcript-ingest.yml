@@ -1,0 +1,42 @@
+name: Transcript Ingest
+
+# A push to Stage-4 runs a TRIAL (reads one company, saves no transcript).
+# On main it runs once a day and saves to Neon.
+on:
+  schedule:
+    - cron: '40 2 * * *'
+  workflow_dispatch:
+  push:
+    branches: [Stage-4]
+    paths: ['backend/lib/earnings-transcripts/ingest.js', 'backend/scripts/ingest-transcripts.js', '.github/workflows/transcript-ingest.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: transcript-ingest
+  cancel-in-progress: false
+
+jobs:
+  ingest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install backend dependencies (exactly the lockfile)
+        working-directory: backend
+        run: npm ci
+      - name: Store transcripts
+        working-directory: backend
+        env:
+          DRY_RUN: ${{ github.event_name == 'push' && 'true' || 'false' }}
+          EQUIBLES_API_KEY: ${{ secrets.EQUIBLES_API_KEY }}
+          REDIS_URL: ${{ secrets.REDIS_URL }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+          SEC_CONTACT_EMAIL: ${{ secrets.SEC_CONTACT_EMAIL }}
+        run: node scripts/ingest-transcripts.js
