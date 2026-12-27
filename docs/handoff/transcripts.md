@@ -33,3 +33,16 @@ Private storage is allowed on every plan, Free included. Showing the data to oth
 
 ## Unverified
 Never run against the real Equibles service. reserve_calls has not been exercised in the live database.
+
+## Part B
+- backend/lib/earnings-transcripts/ingest.js and ingest-config.json, backend/scripts/ingest-transcripts.js,
+  .github/workflows/transcript-ingest.yml, backend/tests/transcript-ingest.test.js. No part A file changed.
+- Current operating holdings, latest four quarters, daily. Calls from the last 14 days are read again, so a
+  correction is saved as a new version.
+- source_documents (source 'equibles') is the version; its turns share document_hash; analytics_snapshots kind
+  'transcript_version:<hash>' holds the call details, the results 8-K link (or null) and the provider's corrections.
+- The service does not say whether a transcript is company-published. doc_type is transcript_from_recording
+  (turns are timed), transcript_origin_unconfirmed, or transcript_presentation_only. This differs from the plan.
+- Readers use readTranscripts(). Keyword search only; nothing is scored. Prepared remarks and questions are not split.
+- The first run needs a current PROCEED; after that the flag 'transcripts_store' stands ('off' stops it).
+- Unverified until the trial and first run: the live service fields.

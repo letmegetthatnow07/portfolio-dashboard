@@ -1,0 +1,8 @@
+{
+  "note": "Part B settings. Kept apart from transcript-config.json so the part A approval stays valid.",
+  "source": "equibles",
+  "recheckDays": 14,
+  "releaseLinkDays": 5,
+  "batchSize": 200,
+  "trialCompanies": 1
+}
