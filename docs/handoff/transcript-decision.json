@@ -1,22 +1,20 @@
 {
-  "decision": "REJECT",
-  "share": 0.8571,
+  "decision": "PROCEED",
+  "share": 1,
   "counts": {
     "quarters": 28,
-    "retrieved": 24,
+    "retrieved": 28,
     "explained": 0,
     "presentationOnly": 0,
     "missing": 0,
-    "mismatch": 4,
+    "mismatch": 0,
     "pageMissing": 0,
     "deferred": 0
   },
-  "reasons": [
-    "4 company or period mismatch(es)"
-  ],
-  "rules": "dd2f9733dcc2",
-  "startedAt": "2026-12-27T01:25:28.432Z",
-  "checkedAt": "2026-12-27T01:25:28.432Z",
+  "reasons": [],
+  "rules": "1a44858e5b1f",
+  "startedAt": "2026-12-27T01:33:00.005Z",
+  "checkedAt": "2026-12-27T01:33:00.005Z",
   "companyCount": 7,
   "companies": [
     {
@@ -107,20 +105,20 @@
       "id": "ade62752b2a66d3c",
       "outcomes": [
         {
-          "outcome": "MISMATCH",
-          "reason": "company"
+          "outcome": "RETRIEVED",
+          "reason": "same_company_other_ticker"
         },
         {
-          "outcome": "MISMATCH",
-          "reason": "company"
+          "outcome": "RETRIEVED",
+          "reason": "same_company_other_ticker"
         },
         {
-          "outcome": "MISMATCH",
-          "reason": "company"
+          "outcome": "RETRIEVED",
+          "reason": "same_company_other_ticker"
         },
         {
-          "outcome": "MISMATCH",
-          "reason": "company"
+          "outcome": "RETRIEVED",
+          "reason": "same_company_other_ticker"
         }
       ]
     },
