@@ -1,7 +1,8 @@
 'use strict';
 /**
  * Pure rules: which quarters should exist, and whether what came back is that call, whole.
- * Outcomes: RETRIEVED, EXPLAINED (the company published nothing to get), MISSING,
+ * Outcomes: RETRIEVED, EXPLAINED (the company published nothing to get),
+ *           PRESENTATION_ONLY (no recording of the questions was published), MISSING,
  *           MISMATCH (wrong company or period), PAGE_MISSING (presented as whole but is not), DEFERRED.
  */
 const config = require('./transcript-config.json');
@@ -54,13 +55,19 @@ function checkTranscript({ symbol, slot, read }) {
     if (slot.event.id && h.eventId !== slot.event.id) return result('MISMATCH', 'event');
   }
   if (guard) return result('PAGE_MISSING', guard);
+  let before = 0;                                            // each page must continue where the last one ended
+  for (const h of heads) {
+    if (h.offset !== before) return result('PAGE_MISSING', 'page_offset');
+    if (h.turnCount !== h.received) return result('PAGE_MISSING', 'page_count');
+    before += h.received;
+  }
   const totals = new Set(heads.map(h => h.totalTurnCount));
   if (totals.size !== 1 || turns.length !== heads[0].totalTurnCount) return result('PAGE_MISSING', 'turn_count');
   if (!turns.length) return result('MISSING', 'empty');
-  if (turns.some(t => typeof t.text !== 'string' || !t.text.trim())) return result('PAGE_MISSING', 'blank_turn');
+  if (turns.some(t => typeof t?.text !== 'string' || !t.text.trim())) return result('PAGE_MISSING', 'blank_turn');
   if (heads.some(h => h.isFiledRecord)) return result('MISSING', 'filed_summary_not_a_transcript');
   if (slot.event.partialRecording) return result('MISSING', 'partial_recording');
-  if (slot.event.presentationOnly) return result('EXPLAINED', 'presentation_only');
+  if (slot.event.presentationOnly) return result('PRESENTATION_ONLY', 'company_published_no_questions');
   return result('RETRIEVED');
 }
 

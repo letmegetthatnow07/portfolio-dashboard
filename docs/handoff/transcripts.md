@@ -9,9 +9,11 @@
 None. provider.js, evidence-store.js (quota counter only) and shared/instrument.js are used unchanged.
 
 ## Choices to confirm
-- "Explained" means the company published nothing (notPublished, noCallHeld, presentation only). Failed or
+- "Explained" means the company published nothing (notPublished, noCallHeld). Presentation-only calls are counted
+  apart and toward the 90%, never as retrieved; storage must label them. Failed or
   unattempted captures, filed summaries and partial recordings count as missing.
 - The latest four fiscal quarters must be consecutive. A call still being transcribed is skipped for 10 days.
+- A PROCEED counts for 30 days, only for the same rules and code, and while 90% of holdings were in it.
 - A run with no retrieved transcript is REJECT even if every quarter is explained.
 - The report holds counts and one-way company codes only, because the repository is public.
 
@@ -19,6 +21,8 @@ None. provider.js, evidence-store.js (quota counter only) and shared/instrument.
 Private storage is allowed on every plan, Free included. Showing the data to other people needs Pro. The Terms govern.
 
 ## For later stages
+- Part B must call approval() in benchmark.js before storing anything.
+- The storage branch provides tables and retention; versions and event links are written by part B.
 - Part B waits for a PROCEED decision AND the storage branch (storage-decisions.md): transcript text goes to Neon
   through evidence-store.js only.
 - Stages 8 and 9 must not serve transcript text while the site and APIs are open without a login: on the Free

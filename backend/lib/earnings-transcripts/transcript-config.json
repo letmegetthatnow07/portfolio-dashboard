@@ -9,5 +9,6 @@
   "maxEventPages": 5,
   "maxTranscriptPages": 25,
   "timeoutMs": 20000,
-  "progressMaxAgeDays": 14
+  "progressMaxAgeDays": 14,
+  "approvalMaxAgeDays": 30
 }

@@ -6,7 +6,7 @@ const { isFundLikeRecord, isBlockedRecord } = require('../lib/shared/instrument'
 const { createProvider, redact } = require('../lib/provider');
 const { createStore } = require('../lib/evidence-store');
 const { createClient } = require('../lib/earnings-transcripts/client');
-const { runBenchmark } = require('../lib/earnings-transcripts/benchmark');
+const { runBenchmark, unfinished } = require('../lib/earnings-transcripts/benchmark');
 
 const REPORT = path.join(__dirname, '../../docs/handoff/transcript-decision.json');
 
@@ -23,7 +23,7 @@ async function holdings() {
 }
 
 function summary(r) {
-  return [`Transcript benchmark: ${r.decision}`, `Companies: ${r.companyCount}`, `Share retrieved or explained: ${r.share}`,
+  return [`Transcript benchmark: ${r.decision}`, `Requests to Equibles this run: ${r.requests}`, `Companies: ${r.companyCount}`, `Share retrieved or explained: ${r.share}`,
     ...Object.entries(r.counts).map(([k, v]) => `${k}: ${v}`),
     ...r.reasons.map(x => `Why: ${x}`),
     ...[...new Set(r.companies.flatMap(c => c.outcomes).filter(o => o.outcome !== 'RETRIEVED').map(o => `${o.outcome}: ${o.reason}`))]].join('\n');
@@ -31,14 +31,16 @@ function summary(r) {
 
 async function main() {
   if (PARAMS.switches.systemHalt) return console.log('systemHalt is on: nothing fetched.');
+  const previous = fs.existsSync(REPORT) ? JSON.parse(fs.readFileSync(REPORT, 'utf8')) : null;
+  const save = r => fs.writeFileSync(REPORT, `${JSON.stringify(r, null, 2)}\n`);
+  save(unfinished(previous));
   if (!process.env.REDIS_URL) throw new Error('REDIS_URL is not set');
   const store = createStore();
   const client = createClient({ provider: createProvider({ reserve: store.reserve }), apiKey: process.env.EQUIBLES_API_KEY });
   const symbols = await holdings();
   if (!symbols.length) throw new Error('no operating holdings found');
-  const previous = fs.existsSync(REPORT) ? JSON.parse(fs.readFileSync(REPORT, 'utf8')) : null;
-  const report = await runBenchmark({ symbols, client, secret: process.env.EQUIBLES_API_KEY, previous });
-  fs.writeFileSync(REPORT, `${JSON.stringify(report, null, 2)}\n`);
+  const report = { ...await runBenchmark({ symbols, client, secret: process.env.EQUIBLES_API_KEY, previous }), requests: client.requests() };
+  save(report);
   console.log(summary(report));
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\`\`\`\n${summary(report)}\n\`\`\`\n`);
   // nothing at all could be read: show a red run rather than a quiet PENDING

@@ -15,7 +15,7 @@ const YEAR = [ev(2026, 3, '2026-11-01'), ev(2026, 2, '2026-08-01'), ev(2026, 1, 
 const turns = n => Array.from({ length: n }, (_, i) => ({ speakerIndex: i, text: `turn ${i}` }));
 
 /** A fake provider server. opts change what it answers. */
-function server({ events = YEAR, total = 5, status = null, head = {}, stopAfter = null, cap = 1000 } = {}) {
+function server({ events = YEAR, total = 5, status = null, head = {}, stopAfter = null, cap = 1000, turnPage = null, listMore = null } = {}) {
   const calls = [];
   let used = 0;
   const fetchImpl = async (url, { headers }) => {
@@ -24,13 +24,14 @@ function server({ events = YEAR, total = 5, status = null, head = {}, stopAfter 
     const u = new URL(url), limit = Number(u.searchParams.get('limit')), offset = Number(u.searchParams.get('offset'));
     let body;
     if (u.pathname.endsWith('/investor-events')) {
-      body = { data: events.slice(offset, offset + limit), meta: { hasMore: offset + limit < events.length } };
+      body = { data: events.slice(offset, offset + limit), meta: { hasMore: listMore ?? offset + limit < events.length } };
     } else {
       const [, symbol, y, q] = u.pathname.match(/stocks\/([^/]+)\/earnings-calls\/(\d+)\/(\d)/);
       const data = turns(total).slice(offset, offset + limit);
-      body = { eventId: `${y}-${q}`, ticker: symbol, fiscalYear: Number(y), fiscalQuarter: Number(q), totalTurnCount: total,
-        hasMore: stopAfter != null ? offset + data.length < stopAfter : offset + data.length < total, ...head,
-        data: stopAfter != null ? data.slice(0, stopAfter - offset) : data };
+      const sent = stopAfter != null ? data.slice(0, stopAfter - offset) : data;
+      body = { offset, turnCount: sent.length, eventId: `${y}-${q}`, ticker: symbol, fiscalYear: Number(y), fiscalQuarter: Number(q), totalTurnCount: total,
+        hasMore: stopAfter != null ? offset + data.length < stopAfter : offset + data.length < total, ...head, data: sent };
+      if (turnPage) body = turnPage(body, offset);
     }
     return { ok: true, status: 200, json: async () => body, headers: { get: () => null } };
   };
@@ -83,6 +84,39 @@ const run = (s, symbols = ['AAA'], previous = null) => B.runBenchmark({ symbols,
   t(B.decide(of(39, 1, 'DEFERRED')).decision === 'PENDING', 'unread quarter waits');
   t(B.decide(of(0, 4, 'EXPLAINED')).decision === 'REJECT', 'all explained, none retrieved');
   t(B.decide([]).decision === 'PENDING', 'nothing checked is not a pass');
+
+  // presentation only: 3 full + 1 presentation-only = 4 of 4 good, but only 3 retrieved
+  r = await run(server({ events: [{ ...YEAR[0], presentationOnly: true }, ...YEAR.slice(1)] }));
+  t(r.counts.retrieved === 3 && r.counts.presentationOnly === 1 && r.counts.explained === 0 && r.share === 1, 'presentation only is counted apart', r.counts);
+  r = await run(server({ events: YEAR.map(e => ({ ...e, presentationOnly: true })) }));
+  t(r.decision === 'REJECT', 'presentation only everywhere is not a pass', r.counts);
+
+  // event list: a promise of more that is never kept is not a complete list
+  r = await run(server({ listMore: true }));
+  t(r.decision === 'REJECT' && r.counts.pageMissing === 4 && r.companies[0].outcomes[0].reason === 'event_list_incomplete', 'endless list', r.counts);
+  const long = server();
+  const cut = createClient({ provider: createProvider({ reserve: async () => true, sleep: async () => {}, fetchImpl: async url => {
+    const o = Number(new URL(url).searchParams.get('offset'));
+    return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ data: [{ id: `e${o}` }], meta: { hasMore: true } }) };
+  } }), apiKey: KEY, settings: { ...long.settings, maxEventPages: 3 } });
+  t((await cut.listEvents('AAA')).state === 'INCOMPLETE' && cut.requests() === 3, 'page limit with more to come', cut.requests());
+
+  // pages: 5 turns as 2+2+1. A wrong offset or a wrong page count is caught although the total still adds up
+  r = await run(server({ turnPage: (b, o) => o === 2 ? { ...b, offset: 0 } : b }));
+  t(r.counts.pageMissing === 4 && r.companies[0].outcomes[0].reason === 'page_offset', 'repeated first page', r.companies[0].outcomes[0]);
+  r = await run(server({ turnPage: (b, o) => o === 2 ? { ...b, turnCount: 1 } : b }));
+  t(r.counts.pageMissing === 4 && r.companies[0].outcomes[0].reason === 'page_count', 'page says 1, holds 2', r.companies[0].outcomes[0]);
+
+  // approval: PROCEED on 20 Dec, valid for 30 days, for these rules and these holdings
+  const ok = await run(server()), st = server().settings, day = 86400000;
+  const gate = (report, x = {}) => B.approval(report, { symbols: ['AAA'], secret: KEY, now: NOW, settings: st, ...x }).reason;
+  t(gate(ok) === null && gate(ok, { now: NOW + 30 * day }) === null, 'valid up to day 30');
+  t(gate(ok, { now: NOW + 31 * day }) === 'too_old', 'day 31 is too old');
+  t(gate(ok, { settings: { ...st, passShare: 0.8 } }) === 'rules_or_code_changed', 'changed rules');
+  t(gate(ok, { symbols: ['AAA', 'BBB'] }) === 'holdings_changed', 'half the holdings never tested');
+  t(gate(B.unfinished(ok, NOW)) === 'no_proceed_decision', 'a run that dies leaves no approval');
+  const waiting = { decision: 'PENDING', companies: [] };
+  t(B.unfinished(waiting) === waiting, 'saved progress is kept');
 
   // quota: the cap defers, and the next run does not re-read finished companies
   const first = await run(server({ cap: 13 }), ['AAA', 'BBB']);
