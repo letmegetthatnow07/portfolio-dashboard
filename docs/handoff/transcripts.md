@@ -15,7 +15,8 @@ None. provider.js, evidence-store.js (quota counter only) and shared/instrument.
 - The latest four fiscal quarters must be consecutive. A call still being transcribed is skipped for 10 days.
 - A transcript answered under another ticker is accepted only when the SEC list gives both the same CIK
   (identity.js). Part B must file it under the held security.
-- A PROCEED counts for 30 days, only for the same rules and code, and while 90% of holdings were in it.
+- A PROCEED counts for 30 days, only for the same rules and code. Changing holdings does not
+  cancel it. It is checked when storage is switched on, not on every run.
 - A run with no retrieved transcript is REJECT even if every quarter is explained.
 - The report holds counts and one-way company codes only, because the repository is public.
 

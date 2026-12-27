@@ -5,7 +5,7 @@ const { createClient } = require('../lib/earnings-transcripts/client');
 const C = require('../lib/earnings-transcripts/completeness');
 const B = require('../lib/earnings-transcripts/benchmark');
 const { createSameCompany } = require('../lib/earnings-transcripts/identity');
-const { operatingSymbols, summary } = require('../scripts/benchmark-transcripts');
+const { operatingSymbols, unverifiedCount, summary } = require('../scripts/benchmark-transcripts');
 let pass = 0, fail = 0;
 const t = (ok, name, x) => { ok ? pass++ : (fail++, console.log('FAIL', name, JSON.stringify(x) ?? '')); };
 
@@ -110,11 +110,10 @@ const run = (s, symbols = ['AAA'], previous = null) => B.runBenchmark({ symbols,
 
   // approval: PROCEED on 20 Dec, valid for 30 days, for these rules and these holdings
   const ok = await run(server()), st = server().settings, day = 86400000;
-  const gate = (report, x = {}) => B.approval(report, { symbols: ['AAA'], secret: KEY, now: NOW, settings: st, ...x }).reason;
+  const gate = (report, x = {}) => B.approval(report, { now: NOW, settings: st, ...x }).reason;
   t(gate(ok) === null && gate(ok, { now: NOW + 30 * day }) === null, 'valid up to day 30');
   t(gate(ok, { now: NOW + 31 * day }) === 'too_old', 'day 31 is too old');
   t(gate(ok, { settings: { ...st, passShare: 0.8 } }) === 'rules_or_code_changed', 'changed rules');
-  t(gate(ok, { symbols: ['AAA', 'BBB'] }) === 'holdings_changed', 'half the holdings never tested');
   t(gate(B.unfinished(ok, NOW)) === 'no_proceed_decision', 'a run that dies leaves no approval');
   const waiting = { decision: 'PENDING', companies: [] };
   t(B.unfinished(waiting) === waiting, 'saved progress is kept');
@@ -134,6 +133,15 @@ const run = (s, symbols = ['AAA'], previous = null) => B.runBenchmark({ symbols,
   t(r.decision === 'REJECT' && r.counts.mismatch === 4, 'another company still rejects', r.counts);
   r = await under('AAAL', createSameCompany({ lookup: async () => { throw new Error('down'); } }));
   t(r.decision === 'PENDING' && r.counts.deferred === 4 && r.counts.mismatch === 0, 'SEC list unreadable: wait', r.counts);
+
+  // any portfolio: 16 made-up companies, 5 requests each = 80. Day one does 14 (70), day two the other 2 (10)
+  const many = Array.from({ length: 16 }, (_, i) => `N${i}X`);
+  const day1 = await run(server({ total: 1, cap: 70 }), many);
+  t(day1.decision === 'PENDING' && day1.counts.retrieved === 56 && day1.counts.deferred === 8, '14 of 16 on day one', day1.counts);
+  const rest = server({ total: 1 });
+  const day2 = await run(rest, many, day1);
+  t(day2.decision === 'PROCEED' && day2.counts.retrieved === 64 && rest.calls.length === 10, 'the rest on day two', rest.calls.length);
+  t(unverifiedCount({ stocks: [{ symbol: 'AAA', instrument_type: 'Stock' }, { symbol: 'CCC', instrument_type: 'Unknown' }] }) === 1, 'skipped holdings are counted');
 
   // quota: the cap defers, and the next run does not re-read finished companies
   const first = await run(server({ cap: 13 }), ['AAA', 'BBB']);

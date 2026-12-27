@@ -94,16 +94,16 @@ function unfinished(previous, now = Date.now()) {
   return { decision: 'PENDING', reasons: ['the last run did not finish'], rules: null, checkedAt: new Date(now).toISOString(), companies: [] };
 }
 
-/** The gate for storing transcripts: a PROCEED that is recent, from these rules, and covers today's holdings. */
-function approval(report, { symbols, secret, now = Date.now(), settings = config }) {
+/**
+ * The gate for switching transcript storage on: a recent PROCEED from these rules. It judges the provider, not a
+ * list of companies, so adding or removing a holding never cancels it. Each stored record is still checked.
+ */
+function approval(report, { now = Date.now(), settings = config } = {}) {
   const no = reason => ({ approved: false, reason });
   if (report?.decision !== 'PROCEED') return no('no_proceed_decision');
   if (report.rules !== rulesHash(settings)) return no('rules_or_code_changed');
   const age = now - Date.parse(report.checkedAt);
   if (!(age >= 0 && age <= settings.approvalMaxAgeDays * DAY)) return no('too_old');
-  const tested = new Set(report.companies.map(c => c.id));
-  const covered = symbols.filter(s => tested.has(companyId(s, secret))).length;
-  if (!symbols.length || covered / symbols.length < settings.passShare) return no('holdings_changed');
   return { approved: true, reason: null };
 }
 
