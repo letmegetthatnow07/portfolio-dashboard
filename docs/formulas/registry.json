@@ -2217,7 +2217,7 @@
   },
   {
    "id": "MB-THESIS",
-   "version": 1,
+   "version": 2,
    "name": "evaluateThesis",
    "statement": "Kill criteria from stored SEC facts and the screen result (trial)",
    "inputs": "financial_facts rows, screen result, asOf; thresholds in config/thesis-rules.json",
@@ -2244,6 +2244,11 @@
      "expected": {
       "state": "UNVERIFIED",
       "rules": [
+       {
+        "id": "revenue_growth",
+        "state": "INSUFFICIENT_HISTORY",
+        "detail": null
+       },
        {
         "id": "gross_margin",
         "state": "INSUFFICIENT_HISTORY",
@@ -2276,11 +2281,34 @@
        }
       ],
       "notChecked": [
-       "revenue_floor",
        "going_concern"
       ],
-      "rulesVersion": 1,
+      "rulesVersion": 2,
       "asOf": "2026-12-27"
+     }
+    }
+   ]
+  },
+  {
+   "id": "MB-SALES",
+   "version": 1,
+   "name": "salesEvidence",
+   "statement": "Whether stored filings show sales",
+   "inputs": "financial_facts rows, asOf",
+   "output": "REPORTED, ENDED, NONE or UNKNOWN",
+   "onMissing": "UNKNOWN",
+   "owner": "Stage 1",
+   "module": "lib/thesis",
+   "function": "salesEvidence",
+   "fixtures": [
+    {
+     "id": "MB-SALES-F1",
+     "args": [
+      [],
+      "2026-12-27"
+     ],
+     "expected": {
+      "state": "UNKNOWN"
      }
     }
    ]

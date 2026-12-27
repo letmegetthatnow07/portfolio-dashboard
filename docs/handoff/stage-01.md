@@ -40,3 +40,10 @@ Sector metric and 4 peers, persistence on new data only, ADR conversion, bear-ca
 - Not defined: a revenue-growth floor per business type. Not wired: going concern / non-reliance text.
 - Owner's decision: the two fixed comparison lists stay.
 - Shared files: docs/formulas/registry.json and registry.md (MB-THESIS, approved).
+
+## Part 7
+- Thesis rules v2: revenue under 8% year on year, one quarter WATCH, two BROKEN (review only). Separate from REV_FLOOR_MB (10%). Interest cover needs all four periods to match. Still a trial.
+- Fixed: a pre-revenue company went stale because its own earlier result was taken as proof of past sales. Stored SEC facts now confirm or contradict "no sales".
+- A held stock on the watchlist is screened once; the holding's result is used.
+- Exit from trial: stored facts reconciled against a sample of filings.
+- Shared files: docs/formulas/registry.json and .md (MB-THESIS v2, new MB-SALES).

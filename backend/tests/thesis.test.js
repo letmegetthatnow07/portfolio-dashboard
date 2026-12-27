@@ -1,5 +1,6 @@
 'use strict';
-const { evaluateThesis } = require('../lib/thesis');
+const { evaluateThesis, salesEvidence } = require('../lib/thesis');
+const { S, mb } = require('./helpers');
 let pass = 0, fail = 0;
 const t = (ok, name, x) => { ok ? pass++ : (fail++, console.log('FAIL', name, JSON.stringify(x) ?? '')); };
 const AS = '2026-12-27';
@@ -7,8 +8,8 @@ const ends = ['2026-09-30', '2026-06-30', '2026-03-31', '2025-12-31', '2025-09-3
 const q = (concept, values, unit = 'USD') => values.map((value, i) => ({ concept, value, unit, state: 'OK', period_end: ends[i], public_at: `${ends[i]}T00:00:00Z` }));
 const flat = v => Array(10).fill(v);
 const healthy = over => {
-  const d = { revenue: flat(100), gross: flat(60), ocf: flat(20), capex: flat(5), op: flat(30), int: flat(1), ...over };
-  return [...q('q:revenue', d.revenue), ...q('q:grossProfit', d.gross), ...q('q:ocf', d.ocf), ...q('q:capex', d.capex),
+  const d = { revenue: [110, 110, 110, 110, 100, 100, 100, 100, 100, 100], gross: flat(60), /* margin, percent */ ocf: flat(20), capex: flat(5), op: flat(30), int: flat(1), ...over };
+  return [...q('q:revenue', d.revenue), ...q('q:grossProfit', d.gross.map((m, i) => m * d.revenue[i] / 100)), ...q('q:ocf', d.ocf), ...q('q:capex', d.capex),
     ...q('q:operatingIncome', d.op), ...q('q:interestExpense', d.int),
     { concept: 'b:sharesOutstanding', value: d.sharesNow || 101, unit: 'shares', state: 'OK', period_end: ends[0], public_at: ends[0] },
     { concept: 'b:sharesOutstanding', value: 100, unit: 'shares', state: 'OK', period_end: ends[4], public_at: ends[4] }];
@@ -29,5 +30,28 @@ r = evaluateThesis([], screen, AS);
 t(r.state === 'UNVERIFIED' && !r.rules.some(x => x.id !== 'quality_gate' && x.id !== 'screen_breaks' && x.state === 'INTACT'), 'no facts is never intact', r);
 t(get({}, { qualityGate: { state: 'PASS' }, thesis: { brokenReasons: ['SECTOR_BROKEN'] } }).state === 'BROKEN', 'screen break carries through');
 t(evaluateThesis(healthy({}), screen, '2024-07-01').rules[0].state === 'INSUFFICIENT_HISTORY', 'facts published later are invisible');
+// revenue floor: 8%, two quarters against the same quarter a year earlier
+const sales = (a, b) => ({ revenue: [a, b, 100, 100, 100, 100, 100, 100, 100, 100] });
+t(of(get(sales(107, 107)), 'revenue_growth') === 'BROKEN', 'two quarters under 8%');
+t(of(get(sales(107, 120)), 'revenue_growth') === 'WATCH' && of(get(sales(108, 108)), 'revenue_growth') === 'INTACT', 'one quarter: watch; 8% is enough');
+t(of(get({ revenue: [50, 50, 50, 50, 0, 0, 0, 0, 0, 0] }), 'revenue_growth') === 'UNVERIFIED', 'zero a year earlier: no growth figure');
+t(of(get({ revenue: flat(0).map((v, i) => (i < 2 ? 0 : 100)) }), 'revenue_growth') === 'BROKEN', 'sales disappeared');
+t(of(evaluateThesis(q('q:revenue', [5, 4]), screen, AS), 'revenue_growth') === 'INSUFFICIENT_HISTORY', 'first commercial sales: too early');
+const gap = healthy(sales(120, 120)).filter(x => !(x.concept === 'q:revenue' && x.period_end === ends[1]));
+t(of(evaluateThesis(gap, screen, AS), 'revenue_growth') === 'INSUFFICIENT_HISTORY', 'missing quarter');
+const restated = [...healthy(sales(120, 120)), { concept: 'q:revenue', value: 90, unit: 'USD', state: 'OK', period_end: ends[0], public_at: '2026-12-01T00:00:00Z' }];
+t(of(evaluateThesis(restated, screen, AS), 'revenue_growth') === 'WATCH' && of(evaluateThesis(restated, screen, '2026-11-01'), 'revenue_growth') === 'INTACT', 'a restatement counts only once it is public');
+const halves = ['2026-06-30', '2025-12-31', '2025-06-30'].map(e => ({ concept: 'q:revenue', value: 100, unit: 'EUR', state: 'OK', period_end: e, public_at: e }));
+t(of(evaluateThesis(halves, screen, AS), 'revenue_growth') === 'INSUFFICIENT_HISTORY', 'half-year foreign filer');
+const skew = healthy({}).filter(x => !(x.concept === 'q:interestExpense' && x.period_end === ends[2]));
+t(of(evaluateThesis(skew, screen, AS), 'interest_cover') === 'UNVERIFIED', 'interest and profit periods must match');
+
+// what the filings say about sales
+t(salesEvidence(q('q:revenue', [5]), AS).state === 'REPORTED' && salesEvidence(q('q:ocf', [-5, -5]), AS).state === 'NONE' && salesEvidence([], AS).state === 'UNKNOWN', 'reported, none, unknown');
+t(salesEvidence(q('q:revenue', [0, 9]), AS).state === 'ENDED', 'sales stopped');
+const noSales = prev => S({ held: false, source: 'watchlist', q: null, prev, est: mb.parseEstimates([]), m: Object.fromEntries(Object.keys(require('./helpers').metric()).filter(k => !/pe|ps/i.test(k) || /shares/i.test(k)).map(k => [k, /revenue/i.test(k) ? null : require('./helpers').metric()[k]]).concat(['peTTM', 'peBasicExclExtraTTM', 'peExclExtraTTM', 'peNormalizedAnnual', 'psTTM', 'psAnnual', 'revenueGrowthTTMYoy', 'revenueGrowthQuarterlyYoy', 'revenueGrowth3Y', 'revenueGrowth5Y', 'revenuePerShareTTM', 'revenuePerShareAnnual'].map(k => [k, null]))) });
+let a = noSales(null), b = noSales(a), c = noSales(b);
+t(a.noDataCode === 'PRE_REVENUE' && !b.stale && !c.stale && c.noDataCode === 'PRE_REVENUE', 'a pre-revenue company never turns stale on its own earlier result', [a.noDataCode, b.stale, b.reasons?.[0]]);
+
 console.log(fail ? `FAILED ${fail}` : `OK: ${pass} thesis tests passed`);
 process.exit(fail ? 1 : 0);

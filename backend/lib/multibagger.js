@@ -561,7 +561,7 @@ function qualityGate(stock, exitMode) {
 
 // ── The screen ───────────────────────────────────────────────────────────────
 /** held: caller states whether the position is actually owned. Ownership is never inferred from prev.status. */
-function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null, earnings = null, surprises = null, sectorHealth = null, estimates = null, prev = null, isETF = false, source = 'watchlist', held = false, priceBars = null, asOf = null, switches = SHARED.switches }) {
+function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null, earnings = null, surprises = null, sectorHealth = null, estimates = null, prev = null, isETF = false, source = 'watchlist', held = false, priceBars = null, asOf = null, switches = SHARED.switches, salesEvidence = null }) {
   const clock = asOf ? Date.parse(asOf) : Date.now();          // one clock for every age and window in this verdict
   const now = new Date(clock).toISOString();
   // The quality engine only scores PORTFOLIO stocks. A watchlist result must stay UNVERIFIED even if a record is passed in by mistake.
@@ -625,8 +625,13 @@ function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null
     const salesSeen = posNum(m, 'revenuePerShareTTM', 'revenuePerShareAnnual', 'revenueTTM', 'revenueAnnual') != null || revYoY != null || rev3 != null || rev5 != null;
     if (!salesSeen && marketCapM == null) return noData('The data provider returned no financial data for this ticker (often a brand-new listing or an unsupported symbol). It is retried on the next run.', 'PROVIDER_EMPTY');
     if (!salesSeen) {
-      if (prev && (prev.status === 'PASS' || prev.status === 'FAIL')) return noData('Reported sales are no longer available; keeping the last confirmed assessment.', 'PRE_REVENUE');
-      const why = 'Pre-revenue: no sales or earnings are reported yet, so there is nothing to value or project. It cannot qualify until revenue appears; it is re-checked on the normal schedule.';
+      const filings = salesEvidence?.state;
+      if (filings === 'REPORTED') return noData('SEC filings show sales, but the data provider returns none. This is missing data, not a company without sales.', 'PROVIDER_GAP');
+      if (filings === 'ENDED') return noData('SEC filings show that sales have stopped. Review this company; the last assessment is not current.', 'SALES_ENDED');
+      // An earlier "pre-revenue" result is not proof that there were ever sales.
+      const hadSales = prev && (prev.status === 'PASS' || prev.status === 'FAIL') && prev.noDataCode !== 'PRE_REVENUE';
+      if (hadSales) return noData('Reported sales are no longer available; keeping the last confirmed assessment.', 'PROVIDER_GAP');
+      const why = `Pre-revenue: no sales or earnings are reported yet, so there is nothing to value or project. ${filings === 'NONE' ? 'Stored SEC filings show no sales either.' : 'Not yet confirmed from SEC filings.'} It is re-checked on the normal schedule.`;
       return { ...base, verdict: 'UNPROVEN_PROFITABILITY', rawVerdict: 'UNPROVEN_PROFITABILITY', status: 'FAIL', rawStatus: 'FAIL', pending: null, isCompounder: false, score: null, scoreParts: {}, stage: null, timing: 'OK', confidence: 'LOW', stale: false, noDataCode: 'PRE_REVENUE',
         qualityGate: gate, industry: { key: indKey, label: ind.label, scope: ind.scope }, qualitySignal: qualitySignalOf(stock), earningsSig: null,
         thesis: { state: 'UNPROVEN', brokenReasons: [], checkedAt: now }, pricing: 'OK', action: held ? 'HOLD_WATCH' : 'NOT_QUALIFIED',

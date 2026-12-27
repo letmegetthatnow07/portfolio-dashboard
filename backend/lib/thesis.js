@@ -6,6 +6,7 @@
  */
 const RULES = require('../../config/thesis-rules.json');
 const DAY = 86400000;
+const REVENUE_CONCEPTS = new Set(['q:revenue', 'RevenueFromContractWithCustomerExcludingAssessedTax', 'Revenues', 'RevenueFromContractWithCustomerIncludingAssessedTax', 'SalesRevenueNet', 'Revenue']);
 const days = (a, b) => (Date.parse(b) - Date.parse(a)) / DAY;
 
 /** Latest value per period end that was public by asOf, one unit only, newest first. Disputed periods are left out. */
@@ -74,10 +75,34 @@ function shareRule(rows, asOf) {
   return rule('share_count', change > R.maxYearlyIncrease ? 'BROKEN' : 'INTACT', `${(100 * change).toFixed(1)}% in a year`);
 }
 
+/** Each of the latest quarters against the same quarter a year earlier, matched by date. */
+function growthRule(rows, asOf) {
+  const R = RULES.revenueGrowth, list = series(rows, 'q:revenue', asOf);
+  if (!fresh(list, asOf) || !run(list, 0, R.breachQuarters)) return rule('revenue_growth', 'INSUFFICIENT_HISTORY');
+  const growth = [];
+  for (let i = 0; i < R.breachQuarters; i++) {
+    const then = list.find(x => Math.abs(days(x.end, list[i].end) - 365) <= 20);
+    if (!then) return rule('revenue_growth', 'INSUFFICIENT_HISTORY', 'no matching quarter a year earlier');
+    if (!(then.value > 0)) return rule('revenue_growth', 'UNVERIFIED', 'no sales a year earlier, so growth has no meaning yet');
+    growth.push(list[i].value / then.value - 1);
+  }
+  let breaches = 0;
+  while (breaches < growth.length && growth[breaches] < R.floor) breaches++;
+  return rule('revenue_growth', breaches >= R.breachQuarters ? 'BROKEN' : breaches ? 'WATCH' : 'INTACT', `${(100 * growth[0]).toFixed(1)}% on a year earlier`);
+}
+
+/** Do the stored filings show sales? NONE needs filed cash-flow quarters and no sales in any period. */
+function salesEvidence(rows, asOf) {
+  const sold = rows.some(r => REVENUE_CONCEPTS.has(r.concept) && r.state === 'OK' && Number(r.value) > 0 && String(r.public_at).slice(0, 10) <= asOf.slice(0, 10));
+  const quarters = series(rows, 'q:revenue', asOf);
+  if (sold) return { state: quarters.length && quarters[0].value === 0 ? 'ENDED' : 'REPORTED' };
+  return { state: run(series(rows, 'q:ocf', asOf), 0, 2) ? 'NONE' : 'UNKNOWN' };
+}
+
 function coverRule(rows, asOf) {
   const profit = series(rows, 'q:operatingIncome', asOf), interest = series(rows, 'q:interestExpense', asOf);
   const p = run(profit, 0, 4), i = run(interest, 0, 4);
-  if (!p || !i || p[0].end !== i[0].end || !fresh(profit, asOf) || !(total(i) > 0)) return rule('interest_cover', 'UNVERIFIED', 'interest or operating profit not available');
+  if (!p || !i || p.some((x, k) => x.end !== i[k].end) || !fresh(profit, asOf) || !(total(i) > 0)) return rule('interest_cover', 'UNVERIFIED', 'interest or operating profit not available');
   const cover = total(p) / total(i);
   return rule('interest_cover', cover < RULES.interestCover.minimum ? 'BROKEN' : 'INTACT', `${cover.toFixed(1)}x`);
 }
@@ -87,7 +112,7 @@ function evaluateThesis(rows, screen, asOf) {
   const reasons = screen?.thesis?.brokenReasons || [];
   const gate = screen?.qualityGate?.state;
   const rules = [
-    grossMarginRule(rows, asOf), cashRule(rows, asOf), shareRule(rows, asOf), coverRule(rows, asOf),
+    growthRule(rows, asOf), grossMarginRule(rows, asOf), cashRule(rows, asOf), shareRule(rows, asOf), coverRule(rows, asOf),
     rule('quality_gate', gate === 'FAIL' ? 'BROKEN' : gate === 'PASS' ? 'INTACT' : 'UNVERIFIED'),
     rule('screen_breaks', !screen?.thesis ? 'UNVERIFIED' : reasons.length ? 'BROKEN' : 'INTACT', reasons.join(', ') || null),   // includes a broken sector
   ];
@@ -96,4 +121,4 @@ function evaluateThesis(rows, screen, asOf) {
   return { state, rules, notChecked: Object.keys(RULES.notYetDefined), rulesVersion: RULES.version, asOf };
 }
 
-module.exports = { evaluateThesis, series };
+module.exports = { evaluateThesis, salesEvidence, series };

@@ -25,7 +25,7 @@ const { getCik, secGet } = require('../lib/shared/sec');
 const { peerComparison } = require('../lib/sec/peers');
 const { PARAMS } = require('../lib/shared/params');
 const fs = require('fs');
-const { evaluateThesis } = require('../lib/thesis');
+const { evaluateThesis, salesEvidence } = require('../lib/thesis');
 const { createStore } = require('../lib/evidence-store');
 const COHORT_BUDGET_MS = 10 * 60000;
 const MIN_VALID_PEERS = 4;                                        // plan, Stage 1: fewer comparable companies means unknown
@@ -201,10 +201,16 @@ async function main() {
   const store = createStore();
 
   // TRIAL: kill criteria from stored SEC facts, for holdings and passing names. Recorded only; no verdict reads it.
+  const factsCache = new Map();
+  const factsFor = symbol => {
+    if (!factsCache.has(symbol)) factsCache.set(symbol, store.query('financial_facts', { eq: { symbol } }));
+    return factsCache.get(symbol);
+  };
+
   async function thesisCheck(symbol, result, held) {
     if (!held && result.status !== 'PASS') return;
     try {
-      const facts = await store.query('financial_facts', { eq: { symbol } });
+      const facts = await factsFor(symbol);
       const out = evaluateThesis(facts.state === 'OK' ? facts.data : [], result, RUN_AT.slice(0, 10));
       thesisRows.push({ symbol, ...out, factsState: facts.state });
       if (facts.state !== 'FAILED') await store.saveSnapshot({ kind: 'thesis', symbol, as_of: `${RUN_AT.slice(0, 10)}T00:00:00Z`, payload: out });
@@ -240,6 +246,13 @@ async function main() {
     await ensureSector(sectorKey);
     const args = { asOf: RUN_AT, symbol, ...inputs, stock, filing, earnings, sectorHealth: await sectorHealthFor(symbol, sectorKey), surprises, prev, source, held };
     let result = mb.screen(args);
+    // "No sales" from the provider is checked against the stored SEC filings before it is believed.
+    if (result.noDataCode === 'PRE_REVENUE' || result.stale) {
+      try {
+        const facts = await factsFor(symbol);
+        if (facts.state === 'OK') { args.salesEvidence = salesEvidence(facts.data, RUN_AT.slice(0, 10)); result = mb.screen(args); }
+      } catch (e) { console.warn(`  sales check ${symbol}: ${e.message}`); }
+    }
     const listFund = args.sectorHealth?.[sectorKey]?.fund;
     if (cohort) cohortRows.push({ symbol, listed: listFund?.medRevYoY ?? null, listCount: listFund?.validRev ?? null, cohort });
     // A passing name with no stored price trend gets it from daily bars (same per-run cap as the timing overlay).
@@ -301,8 +314,15 @@ async function main() {
     .slice(0, WATCHLIST_MAX);
   console.log(`Watchlist: ${queue.length} to screen (cap ${WATCHLIST_MAX}/run)`);
   const updates = {};
+  const heldNow = new Set((portfolio.stocks || []).filter(x => (Number(x.quantity) || 0) > 0).map(x => x.symbol));
   for (const e of queue) {
     const prev = blob.watchlist[e.symbol] || null;
+    const owned = heldNow.has(e.symbol) ? blob.portfolio[e.symbol] : null;
+    if (owned) {                                                  // already screened as a holding: not screened twice
+      blob.watchlist[e.symbol] = owned;
+      updates[e.symbol] = { status: mb.statusOf(owned), screenedAt: owned.asOf, name: owned.name, stale: !!owned.stale };
+      continue;
+    }
     try {
       const filing = parse(await redis.get(`filing_narrative_${e.symbol}`));
       const earnings = parse(await redis.get(`earnings_event_${e.symbol}`));
