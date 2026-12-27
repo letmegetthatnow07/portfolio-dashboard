@@ -4,6 +4,7 @@ const { createProvider } = require('../lib/provider');
 const { createClient } = require('../lib/earnings-transcripts/client');
 const C = require('../lib/earnings-transcripts/completeness');
 const B = require('../lib/earnings-transcripts/benchmark');
+const { createSameCompany } = require('../lib/earnings-transcripts/identity');
 const { operatingSymbols, summary } = require('../scripts/benchmark-transcripts');
 let pass = 0, fail = 0;
 const t = (ok, name, x) => { ok ? pass++ : (fail++, console.log('FAIL', name, JSON.stringify(x) ?? '')); };
@@ -117,6 +118,22 @@ const run = (s, symbols = ['AAA'], previous = null) => B.runBenchmark({ symbols,
   t(gate(B.unfinished(ok, NOW)) === 'no_proceed_decision', 'a run that dies leaves no approval');
   const waiting = { decision: 'PENDING', companies: [] };
   t(B.unfinished(waiting) === waiting, 'saved progress is kept');
+
+  // share classes: one company (same CIK) is accepted, another company is not, no answer is not a verdict
+  const ciks = { AAA: '1', AAAL: '1', BBB: '2', 'AB-C': '3' };
+  const same = createSameCompany({ lookup: async s => ciks[s] || null });
+  t(await same('AAA', 'AAAL') === true && await same('AAA', 'BBB') === false, 'same CIK only');
+  t(await same('ZZZ', 'YYY') === false && await same('AB.C', 'AB-C') === true, 'unlisted unconfirmed, dot read as dash');
+  const under = async (ticker, sameCompany) => {
+    const x = server({ head: { ticker } });
+    return B.runBenchmark({ symbols: ['AAA'], client: x.client, secret: KEY, now: NOW, settings: x.settings, sameCompany });
+  };
+  r = await under('AAAL', same);
+  t(r.decision === 'PROCEED' && r.companies[0].outcomes.every(o => o.reason === 'same_company_other_ticker'), 'other share class retrieved', r.counts);
+  r = await under('BBB', same);
+  t(r.decision === 'REJECT' && r.counts.mismatch === 4, 'another company still rejects', r.counts);
+  r = await under('AAAL', createSameCompany({ lookup: async () => { throw new Error('down'); } }));
+  t(r.decision === 'PENDING' && r.counts.deferred === 4 && r.counts.mismatch === 0, 'SEC list unreadable: wait', r.counts);
 
   // quota: the cap defers, and the next run does not re-read finished companies
   const first = await run(server({ cap: 13 }), ['AAA', 'BBB']);

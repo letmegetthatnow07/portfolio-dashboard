@@ -13,13 +13,25 @@ const C = require('./completeness');
 const DAY = 86400000;
 const companyId = (symbol, secret) => crypto.createHmac('sha256', secret).update(symbol).digest('hex').slice(0, 16);
 /** Changes with any setting or any line of the code that judges, so an older result stops counting. */
-const CODE = ['client.js', 'completeness.js', 'benchmark.js'].map(f => fs.readFileSync(path.join(__dirname, f), 'utf8').replace(/\r\n/g, '\n')).join('');
+const CODE = ['client.js', 'completeness.js', 'benchmark.js', 'identity.js'].map(f => fs.readFileSync(path.join(__dirname, f), 'utf8').replace(/\r\n/g, '\n')).join('');
 const rulesHash = settings => crypto.createHash('sha256').update(JSON.stringify(settings)).update(CODE).digest('hex').slice(0, 12);
 
 class Denied extends Error {}
 const fill = (outcome, reason, settings) => Array.from({ length: settings.quartersPerCompany }, () => ({ outcome, reason }));
 
-async function checkCompany({ symbol, client, now, settings }) {
+/** A transcript under another ticker is accepted only when it is shown to be the same company. */
+async function judge({ symbol, slot, read, sameCompany }) {
+  const otherTickers = new Set();
+  for (const ticker of new Set(read.heads.map(h => h.ticker))) {
+    if (C.sameTicker(ticker, symbol)) continue;
+    const same = await sameCompany(symbol, ticker);
+    if (same === null) return { outcome: 'DEFERRED', reason: 'company_identity_unavailable' };
+    if (same) otherTickers.add(ticker);
+  }
+  return C.checkTranscript({ symbol, slot, read, otherTickers });
+}
+
+async function checkCompany({ symbol, client, now, settings, sameCompany }) {
   const list = await client.listEvents(symbol);
   if (list.state === 'DENIED') throw new Denied(list.reason);
   if (list.state === 'DEFERRED') return fill('DEFERRED', list.reason, settings);
@@ -38,7 +50,7 @@ async function checkCompany({ symbol, client, now, settings }) {
     if (read.state === 'DENIED') throw new Denied(read.reason);
     if (read.state === 'DEFERRED') outcomes.push({ outcome: 'DEFERRED', reason: read.reason });
     else if (read.state === 'NOT_FOUND') outcomes.push({ outcome: 'MISSING', reason: 'transcript_not_found' });
-    else outcomes.push(C.checkTranscript({ symbol, slot, read }));
+    else outcomes.push(await judge({ symbol, slot, read, sameCompany }));
   }
   return outcomes;
 }
@@ -65,13 +77,13 @@ function decide(companies, settings = config) {
   return { decision, share, counts, reasons };
 }
 
-async function runBenchmark({ symbols, client, secret, previous = null, now = Date.now(), settings = config }) {
+async function runBenchmark({ symbols, client, secret, previous = null, now = Date.now(), settings = config, sameCompany = async () => false }) {
   const rules = rulesHash(settings);
   const fresh = previous && previous.rules === rules && previous.decision === 'PENDING' && now - Date.parse(previous.startedAt) <= settings.progressMaxAgeDays * DAY;
   const done = new Map(fresh ? previous.companies.filter(c => c.outcomes.every(o => o.outcome !== 'DEFERRED')).map(c => [c.id, c]) : []);
   const queue = symbols.map(symbol => ({ symbol, id: companyId(symbol, secret) })).sort((a, b) => a.id.localeCompare(b.id));
   const companies = [];
-  for (const { symbol, id } of queue) companies.push(done.get(id) || { id, outcomes: await checkCompany({ symbol, client, now, settings }) });
+  for (const { symbol, id } of queue) companies.push(done.get(id) || { id, outcomes: await checkCompany({ symbol, client, now, settings, sameCompany }) });
   return { ...decide(companies, settings), rules, startedAt: fresh ? previous.startedAt : new Date(now).toISOString(),
     checkedAt: new Date(now).toISOString(), companyCount: companies.length, companies };
 }

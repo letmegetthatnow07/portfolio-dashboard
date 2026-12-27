@@ -1,2 +1,2 @@
 Changing this file on the Stage-4 branch starts the Transcript Benchmark. To run it again, raise the number.
-run: 2
+run: 3

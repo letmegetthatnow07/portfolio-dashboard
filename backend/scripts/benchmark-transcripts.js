@@ -6,6 +6,7 @@ const { isFundLikeRecord, isBlockedRecord } = require('../lib/shared/instrument'
 const { createProvider, redact } = require('../lib/provider');
 const { createStore } = require('../lib/evidence-store');
 const { createClient } = require('../lib/earnings-transcripts/client');
+const { createSameCompany } = require('../lib/earnings-transcripts/identity');
 const { runBenchmark, unfinished } = require('../lib/earnings-transcripts/benchmark');
 
 const REPORT = path.join(__dirname, '../../docs/handoff/transcript-decision.json');
@@ -26,7 +27,7 @@ function summary(r) {
   return [`Transcript benchmark: ${r.decision}`, `Requests to Equibles this run: ${r.requests}`, `Companies: ${r.companyCount}`, `Share retrieved or explained: ${r.share}`,
     ...Object.entries(r.counts).map(([k, v]) => `${k}: ${v}`),
     ...r.reasons.map(x => `Why: ${x}`),
-    ...[...new Set(r.companies.flatMap(c => c.outcomes).filter(o => o.outcome !== 'RETRIEVED').map(o => `${o.outcome}: ${o.reason}`))]].join('\n');
+    ...[...new Set(r.companies.flatMap(c => c.outcomes).filter(o => o.reason).map(o => `${o.outcome}: ${o.reason}`))]].join('\n');
 }
 
 async function main() {
@@ -39,7 +40,7 @@ async function main() {
   const client = createClient({ provider: createProvider({ reserve: store.reserve }), apiKey: process.env.EQUIBLES_API_KEY });
   const symbols = await holdings();
   if (!symbols.length) throw new Error('no operating holdings found');
-  const report = { ...await runBenchmark({ symbols, client, secret: process.env.EQUIBLES_API_KEY, previous }), requests: client.requests() };
+  const report = { ...await runBenchmark({ symbols, client, secret: process.env.EQUIBLES_API_KEY, previous, sameCompany: createSameCompany() }), requests: client.requests() };
   save(report);
   console.log(summary(report));
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\`\`\`\n${summary(report)}\n\`\`\`\n`);

@@ -46,11 +46,12 @@ function withoutReading(slot, settings = config) {
   return result(settings.explainedStatuses.includes(status) ? 'EXPLAINED' : 'MISSING', status);
 }
 
-function checkTranscript({ symbol, slot, read }) {
+/** otherTickers: tickers already confirmed to be this same company (identity.js). */
+function checkTranscript({ symbol, slot, read, otherTickers = new Set() }) {
   const { turns, heads, guard } = read;
   const year = Math.floor(slot.index / 4), quarter = (slot.index % 4) + 1;
   for (const h of heads) {
-    if (!sameTicker(h.ticker, symbol)) return result('MISMATCH', 'company');
+    if (!sameTicker(h.ticker, symbol) && !otherTickers.has(h.ticker)) return result('MISMATCH', 'company');
     if (h.fiscalYear !== year || h.fiscalQuarter !== quarter) return result('MISMATCH', 'period');
     if (slot.event.id && h.eventId !== slot.event.id) return result('MISMATCH', 'event');
   }
@@ -68,7 +69,7 @@ function checkTranscript({ symbol, slot, read }) {
   if (heads.some(h => h.isFiledRecord)) return result('MISSING', 'filed_summary_not_a_transcript');
   if (slot.event.partialRecording) return result('MISSING', 'partial_recording');
   if (slot.event.presentationOnly) return result('PRESENTATION_ONLY', 'company_published_no_questions');
-  return result('RETRIEVED');
+  return result('RETRIEVED', heads.some(h => !sameTicker(h.ticker, symbol)) ? 'same_company_other_ticker' : null);
 }
 
 /** A later fiscal quarter cannot have been discussed before an earlier one. Returns positions that break this. */
