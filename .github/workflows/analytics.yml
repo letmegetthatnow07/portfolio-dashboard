@@ -1,0 +1,55 @@
+name: Portfolio Analytics
+
+# Returns, risk, stress, tax timing and the later performance of every evaluated name. Saves to Supabase only.
+# A push to the "analytics" branch is a TRIAL: tests, then a short read-only run that saves nothing.
+on:
+  schedule:
+    - cron: '30 23 * * 1-5'        # after the end-of-day pipeline
+  workflow_dispatch:
+    inputs:
+      trial:
+        description: 'Trial only (save nothing)'
+        type: boolean
+        default: false
+      reset_opening:
+        description: 'Start the trade history again from today (use only if the record no longer matches your holdings)'
+        type: boolean
+        default: false
+  push:
+    branches: [analytics]
+    paths: ['backend/lib/analytics/**', 'backend/scripts/generate-correlation.js', '.github/workflows/analytics.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: analytics
+  cancel-in-progress: false
+
+jobs:
+  analytics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install backend dependencies (exactly the lockfile)
+        working-directory: backend
+        run: npm ci
+      - name: Run tests
+        working-directory: backend
+        run: npm test
+      - name: Run analytics
+        working-directory: backend
+        env:
+          DRY_RUN: ${{ (github.event_name == 'push' || inputs.trial) && 'true' || 'false' }}
+          RESET_OPENING: ${{ inputs.reset_opening && 'true' || 'false' }}
+          REDIS_URL: ${{ secrets.REDIS_URL }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+          POLYGON_API_KEY: ${{ secrets.POLYGON_API_KEY }}
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+        run: node lib/analytics/run.js
