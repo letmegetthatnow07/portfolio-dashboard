@@ -1,6 +1,6 @@
 'use strict';
 /** Part B against a made-up service and an in-memory store. No network. */
-const { run, switchedOn } = require('../scripts/ingest-transcripts');
+const { run, switchedOn, verify } = require('../scripts/ingest-transcripts');
 const { readTranscripts, releaseFor, docType } = require('../lib/earnings-transcripts/ingest');
 const { memoryStore } = require('../scripts/ingest-sec');
 let pass = 0, fail = 0;
@@ -13,7 +13,7 @@ let words = 'demand', short = false;
 const client = {
   listEvents: async () => ({ state: 'OK', events: EVENTS, listingNotice: null }),
   transcript: async (symbol, y, q) => {
-    const turns = [{ speakerName: null, speakerRole: 'Operator', text: 'Welcome', startSeconds: 0 }, { speakerName: 'B', speakerRole: 'CEO', text: `${words} is strong`, startSeconds: 9 }];
+    const turns = [{ speakerIndex: 1, speakerName: null, speakerRole: 'Operator', text: 'Welcome', startSeconds: 0, endSeconds: 8 }, { speakerIndex: 2, speakerName: 'B', speakerRole: 'CEO', text: `${words} is strong`, startSeconds: 9, endSeconds: 20 }];
     return { state: 'OK', turns, guard: null, heads: [{ ticker: symbol, fiscalYear: y, fiscalQuarter: q, eventId: `${y}-${q}`, offset: 0, turnCount: 2, received: 2, totalTurnCount: short ? 3 : 2, isFiledRecord: false, corrections: [] }] };
   },
 };
@@ -26,7 +26,12 @@ const go = (store, now = NOW) => run({ symbols: ['ZZZZ'], client, store, sameCom
   const first = await go(store);
   t(first.stored === 4 && store.tables.transcript_turns.length === 8 && store.tables.source_documents.length === 4, 'four calls stored with their turns', first);
   t(store.tables.analytics_snapshots.length === 5, 'one version record per call, none lost to a clash');
-  t(store.tables.analytics_snapshots.find(s => s.payload.eventId === '2026-3').payload.release8K === 'rel-1', 'linked to the results 8-K');
+  const linked = store.tables.analytics_snapshots.find(s => s.payload.eventId === '2026-3').payload.release8K;
+  t(linked.accession === 'rel-1' && linked.verified === false, 'date-matched 8-K is kept and marked unverified');
+  const stored = store.tables.transcript_turns[0];
+  t(stored.speaker_index === 1 && stored.start_seconds === 0 && stored.end_seconds === 8, 'speaker number and timings kept, zero included');
+  const check = await verify(store, 'ZZZZ');
+  t(check.calls === 4 && check.turns === 8 && check.problems === 0 && check.withTimings === 8, 'read back matches', check);
   t(store.tables.analytics_snapshots.find(s => s.payload.eventId === '2026-2').payload.release8K === null, 'no nearby release: no link');
   const again = await go(store);
   t(again.stored === 0 && again.unchanged === 4 && store.tables.transcript_turns.length === 8, 'running again adds nothing', again);
@@ -37,18 +42,38 @@ const go = (store, now = NOW) => run({ symbols: ['ZZZZ'], client, store, sameCom
   const view = await readTranscripts(store, 'ZZZZ', { word: 'SUPPLY' });
   t(view.length === 4 && view[0].accession === '2026-3' && view[0].turns.length === 1 && view[1].turns.length === 0, 'readers see the newest version and can search it', view.map(v => v.turns.length));
 
+  t(view[0].details.eventId === '2026-3' && Array.isArray(view[0].details.corrections), 'readers get the version details too');
+  EVENTS[2].transcriptUpdatedAt = new Date(NOW + 5000).toISOString();
+  words = 'margin';
+  const updated = await go(store, NOW + 9000);
+  t(updated.stored === 2, 'an old call is read again when the provider says it changed', updated);
+  EVENTS[3].transcriptUpdatedAt = new Date(NOW + 20000).toISOString();
+  words = 'margin';
+  await go(store, NOW + 30000);
+  const quiet = store.tables.source_documents.length;
+  const after = await go(store, NOW + 40000);
+  t(after.stored === 0 && store.tables.source_documents.length === quiet, 'a change already looked at is not saved again', after);
+  delete EVENTS[2].transcriptUpdatedAt; delete EVENTS[3].transcriptUpdatedAt;
+  const newest = (await readTranscripts(store, 'ZZZZ'))[0];
+  store.tables.transcript_turns.find(r => r.document_hash === newest.hash).body = 'tampered';
+  t((await verify(store, 'ZZZZ')).problems === 1, 'altered text is caught on read-back');
+
   short = true;
   const partial = await go(memoryStore());
   t(partial.stored === 0 && partial.rejected === 4, 'an incomplete transcript is never stored', partial);
   t(!lines.join().includes('ZZZZ'), 'the public log names no company');
-  t(docType('RETRIEVED', [{ startSeconds: null }]) === 'transcript_origin_unconfirmed' && docType('RETRIEVED', [{ startSeconds: 0 }]) === 'transcript_from_recording', 'origin is not claimed without evidence');
+  t(docType('RETRIEVED', [{ startSeconds: null }]) === 'transcript_origin_unconfirmed' && docType('RETRIEVED', [{ startSeconds: 0 }]) === 'transcript_recording_aligned', 'origin is not claimed without evidence');
   t(releaseFor([], '2026-01-01') === null, 'no filings, no link');
 
   const flags = memoryStore();
   flags.getFlag = async () => ({ state: 'MISSING' });
   t((await switchedOn(flags, { decision: 'REJECT' })).on === false, 'no PROCEED, nothing is switched on');
-  flags.getFlag = async () => ({ state: 'OK', data: { value: 'on' } });
-  t((await switchedOn(flags, null)).on === true, 'once on, an old decision does not stop it');
+  const { runBenchmark } = require('../lib/earnings-transcripts/benchmark');
+  const current = (await runBenchmark({ symbols: [], client, secret: 'k', now: NOW })).rules;
+  flags.getFlag = async () => ({ state: 'OK', data: { value: { state: 'on', rules: current } } });
+  t((await switchedOn(flags, null)).on === true, 'on, same rules: an old decision does not stop it');
+  flags.getFlag = async () => ({ state: 'OK', data: { value: { state: 'on', rules: 'older' } } });
+  t((await switchedOn(flags, null)).on === false, 'rules changed and no new PROCEED: stops');
 
   console.log(fail ? `FAILED ${fail}` : `OK: ${pass} transcript-ingest tests passed`);
   process.exit(fail ? 1 : 0);

@@ -41,8 +41,14 @@ Never run against the real Equibles service. reserve_calls has not been exercise
   correction is saved as a new version.
 - source_documents (source 'equibles') is the version; its turns share document_hash; analytics_snapshots kind
   'transcript_version:<hash>' holds the call details, the results 8-K link (or null) and the provider's corrections.
-- The service does not say whether a transcript is company-published. doc_type is transcript_from_recording
+- The service does not say whether a transcript is company-published. doc_type is transcript_recording_aligned
   (turns are timed), transcript_origin_unconfirmed, or transcript_presentation_only. This differs from the plan.
 - Readers use readTranscripts(). Keyword search only; nothing is scored. Prepared remarks and questions are not split.
 - The first run needs a current PROCEED; after that the flag 'transcripts_store' stands ('off' stops it).
 - Unverified until the trial and first run: the live service fields.
+- Turns keep speaker_index, start_seconds and end_seconds (Neon only; added by ensureSchema).
+- release8K is a date match marked verified:false; providerReleaseId is the service's own link.
+- transcriptUpdatedAt triggers a re-read when the service sends it; the 14-day recheck stays. Presence unverified.
+- The flag stores the part A rules hash; changed rules stop storage until a new PROCEED.
+- Presentation-only stays its own category and still counts as explained (part A is unchanged).
+- Trial: create or change backend/lib/earnings-transcripts/trial-run.txt on Stage-4.

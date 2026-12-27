@@ -31,13 +31,30 @@ function releaseFor(flags, callDate) {
   const near = flags.filter(f => f.kind === 'filing_flags' && f.payload?.items?.includes('2.02'))
     .map(f => ({ accession: f.payload.accession, gap: Math.abs(Date.parse(f.as_of) - call) }))
     .filter(f => f.gap <= config.releaseLinkDays * DAY).sort((a, b) => a.gap - b.gap);
-  return near[0]?.accession || null;
+  return near[0] ? { accession: near[0].accession, basis: 'date_match', verified: false } : null;
 }
 
-/** How the text was obtained, as far as the provider shows it. */
+/** What the provider shows about the text. Timings mean it is aligned to a recording, not who published it. */
 function docType(outcome, turns) {
   if (outcome === 'PRESENTATION_ONLY') return 'transcript_presentation_only';
-  return turns.some(t => Number.isFinite(t.startSeconds)) ? 'transcript_from_recording' : 'transcript_origin_unconfirmed';
+  return turns.some(t => Number.isFinite(t.startSeconds)) ? 'transcript_recording_aligned' : 'transcript_origin_unconfirmed';
+}
+
+/** What makes one version different from another: who says what. Recompute from stored rows to verify them. */
+const versionHash = (symbol, eventId, turns) => sha([symbol, eventId,
+  sha([JSON.stringify(turns.map(t => [t.speaker_index ?? null, t.speaker ?? null, t.role ?? null, t.body]))])]);
+
+const turnRow = t => ({
+  speaker_index: Number.isInteger(t.speakerIndex) ? t.speakerIndex : null, speaker: t.speakerName ?? null, role: t.speakerRole ?? null,
+  body: t.text, start_seconds: Number.isFinite(t.startSeconds) ? t.startSeconds : null, end_seconds: Number.isFinite(t.endSeconds) ? t.endSeconds : null,
+});
+
+/** True when the provider says it changed this call's text and that change has not been looked at yet. */
+function changedSince(event, stored, snapshots) {
+  const updated = Date.parse(event.transcriptUpdatedAt);
+  if (!Number.isFinite(updated)) return false;
+  const lastSaved = Math.max(...stored.filter(d => d.accession === event.id).map(d => Date.parse(d.retrieved_at)));
+  return updated > lastSaved && !snapshots.some(s => s.kind === `transcript_checked:${event.id}` && Date.parse(s.as_of) === updated);
 }
 
 async function judge({ symbol, slot, reading, sameCompany }) {
@@ -67,7 +84,8 @@ async function ingestCompany({ symbol, client, store, sameCompany, now }) {
     if (C.withoutReading(slot, rules)) { counts.unavailable++; continue; }
     const event = slot.event;
     const known = stored.some(d => d.accession === event.id);
-    if (known && now - Date.parse(event.callDate) > config.recheckDays * DAY) { counts.unchanged++; continue; }
+    const changed = known && changedSince(event, stored, flags);
+    if (known && !changed && now - Date.parse(event.callDate) > config.recheckDays * DAY) { counts.unchanged++; continue; }
 
     const reading = await client.transcript(symbol, Math.floor(slot.index / 4), (slot.index % 4) + 1);
     if (reading.state === 'DENIED') throw new Denied(reading.reason);
@@ -76,19 +94,31 @@ async function ingestCompany({ symbol, client, store, sameCompany, now }) {
     if (outcome === 'DEFERRED') { counts.deferred++; continue; }
     if (outcome !== 'RETRIEVED' && outcome !== 'PRESENTATION_ONLY') { counts.rejected++; continue; }
 
-    const content = JSON.stringify(reading.turns.map(t => [t.speakerName ?? null, t.speakerRole ?? null, t.text]));
-    const documentHash = sha([symbol, event.id, sha([content])]);
-    if (stored.some(d => d.hash === documentHash)) { counts.unchanged++; continue; }
+    const rows = reading.turns.map(turnRow);
+    const documentHash = versionHash(symbol, event.id, rows);
+    if (stored.some(d => d.hash === documentHash)) {
+      if (changed) {
+        await write(store, 'analytics_snapshots', [{ kind: `transcript_checked:${event.id}`, symbol,
+          as_of: new Date(Date.parse(event.transcriptUpdatedAt)).toISOString(), payload: { documentHash } }], 'kind,symbol,as_of');
+      }
+      counts.unchanged++;
+      continue;
+    }
 
-    await write(store, 'transcript_turns', reading.turns.map((t, n) => ({
-      symbol, event_date: event.callDate.slice(0, 10), turn_index: n, speaker: t.speakerName ?? null, role: t.speakerRole ?? null,
-      section: null, body: t.text, source: config.source, document_hash: documentHash, hash: sha([documentHash, n]),
+    await write(store, 'transcript_turns', rows.map((t, n) => ({
+      ...t, symbol, event_date: event.callDate.slice(0, 10), turn_index: n, section: null,
+      source: config.source, document_hash: documentHash, hash: sha([documentHash, n]),
     })), 'hash');
     await write(store, 'analytics_snapshots', [{
       kind: `transcript_version:${documentHash.slice(0, 16)}`, symbol, as_of: new Date(Date.parse(event.callDate)).toISOString(),
       payload: { documentHash, eventId: event.id, fiscalYear: Math.floor(slot.index / 4), fiscalQuarter: (slot.index % 4) + 1,
-        callDate: event.callDate, release8K: releaseFor(flags, event.callDate), turns: reading.turns.length,
-        corrections: reading.heads.flatMap(h => h.corrections || []) },
+        callDate: event.callDate, turns: rows.length, corrections: reading.heads.flatMap(h => h.corrections || []),
+        hasSpeakerLabels: reading.heads[0]?.hasSpeakerLabels ?? null, presentationOnly: !!event.presentationOnly,
+        transcriptDocumentId: event.transcriptDocumentId ?? null, transcriptStatus: event.materials?.transcript?.status ?? null,
+        hasAudio: event.hasAudio ?? null, audioStatus: event.materials?.audio?.status ?? null,
+        transcriptUpdatedAt: event.transcriptUpdatedAt ?? null,
+        // the provider's own link to the results release, and separately our date match to the SEC filing (not proof)
+        providerReleaseId: event.earningsReleaseDocumentId ?? null, release8K: releaseFor(flags, event.callDate) },
     }], 'kind,symbol,as_of');
     await write(store, 'source_documents', [{
       symbol, source: config.source, doc_type: docType(outcome, reading.turns), accession: event.id,
@@ -108,10 +138,12 @@ async function readTranscripts(store, symbol, { word = null } = {}) {
   const newest = new Map();
   for (const v of versions) if (!newest.has(v.accession)) newest.set(v.accession, v);
   const turns = await read(store, 'transcript_turns', { symbol });
+  const details = new Map((await read(store, 'analytics_snapshots', { symbol }))
+    .filter(s => s.kind.startsWith('transcript_version:')).map(s => [s.payload.documentHash, s.payload]));
   const needle = word && word.toLowerCase();
   return [...newest.values()].sort((a, b) => Date.parse(b.public_at) - Date.parse(a.public_at)).map(v => ({
-    ...v, turns: turns.filter(t => t.document_hash === v.hash && (!needle || t.body.toLowerCase().includes(needle))).sort((a, b) => a.turn_index - b.turn_index),
+    ...v, details: details.get(v.hash) || null, turns: turns.filter(t => t.document_hash === v.hash && (!needle || t.body.toLowerCase().includes(needle))).sort((a, b) => a.turn_index - b.turn_index),
   }));
 }
 
-module.exports = { ingestCompany, readTranscripts, releaseFor, docType, Denied };
+module.exports = { ingestCompany, readTranscripts, releaseFor, docType, versionHash, Denied };
