@@ -1,0 +1,16 @@
+{
+  "note": "Settings for the research database, size limits and cleanup. Nothing here names a company.",
+  "tables": ["source_documents", "financial_facts", "insider_transactions", "etf_holdings", "transcript_turns"],
+  "conflict": {
+    "source_documents": "hash", "financial_facts": "hash", "insider_transactions": "hash",
+    "etf_holdings": "etf_symbol,as_of,name", "transcript_turns": "hash"
+  },
+  "limitBytes": { "supabase": 524288000, "neon": 1073741824 },
+  "warnAt": [0.7, 0.85, 0.95],
+  "pauseLoadingAt": 0.85,
+  "failAt": 0.95,
+  "graceDays": 30,
+  "massRemovalShare": 0.5,
+  "massRemovalFloor": 5,
+  "batchSize": 500
+}

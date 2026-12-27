@@ -1,6 +1,6 @@
 # Storage and Stock Memory: decisions
 
-26 December 2026. Every build chat reads this with `stages.md`. Nothing here is built yet.
+26 December 2026. Every build chat reads this with `stages.md`. Storage, registry, cleanup and size guard are built; see 'Who builds what' for the rest.
 
 ## Where data lives (each kind of data has ONE home)
 | Home | Holds |
@@ -9,7 +9,9 @@
 | Neon (research data) | `financial_facts`, `insider_transactions`, `source_documents`, `etf_holdings`, transcript text and turns |
 | Cloudflare R2 | Not used yet. Optional archive later, never a live database |
 
-Redis stays the live cache. Today it also holds the live portfolio and watchlist; Stage 8 makes Supabase authoritative.
+Redis stays the live portfolio and watchlist (what is on the list NOW). Supabase holds the permanent record (what has EVER
+been). `storage-maintenance.js` keeps them in step. No stage moves the live lists out of Redis.
+Which database holds the research tables is set by the `research_store` flag, never guessed.
 All reads and writes of the Neon tables go through `backend/lib/evidence-store.js`.
 
 ## Stock Memory
@@ -26,7 +28,8 @@ All reads and writes of the Neon tables go through `backend/lib/evidence-store.j
 - Only Neon rows that can be downloaded again are deleted: facts, insider trades, filing records, fund holdings.
   Transcripts are kept (they may not be available again).
 - Never deleted: anything `ever_held`, current or past. Past holdings that are not recorded are marked by hand.
-- Only an explicit removal record can queue a job. An empty or unreadable list deletes nothing.
+- A removal is detected by comparing the registry with the live lists. A missing or empty list, or most of the list
+  vanishing at once, removes nothing. The 30-day delay and a second check protect against a passing fault.
 - The worker rechecks status before deleting, logs what it deleted and retries safely.
 
 ## Limits and monitoring
@@ -40,11 +43,11 @@ The existing nightly Supabase backup stays. Neon is added as a weekly backup.
 ## Who builds what
 | Work | Owner |
 | --- | --- |
-| Neon tables, store routing, registry and queue tables, cleanup worker, size guard, Neon backup, seeding the registry | A separate `storage` branch. Merge before Stage 4b |
+| Neon tables, store routing, registry, cleanup, size guard, Neon backup | Built |
 | Transcripts: write through `evidence-store.js` only; do not edit that file | Stage 4 |
 | Track later price performance of every evaluated name, including removed ones | Stage 5 |
 | Storage and failed-cleanup alerts | Stage 7 |
-| Registry writes on add and remove, queue entry, no hard delete of holdings, Supabase authoritative | Stage 8 |
+| Company name and removal reason in the registry, no hard delete of holdings | Stage 8 |
 | "Previously evaluated" reminder, storage panel | Stage 9 |
 | Formula registry entries, insider amendment double count, sample checks against filings | Stage 10 |
 
@@ -53,4 +56,5 @@ Segment-level XBRL figures: not planned unless a rule needs them.
 ## Known gaps today
 - Removing a holding erases it (`api/portfolio/delete/[id].js`). Until Stage 8, record sales outside the app.
 - There is no record of holdings sold before now.
-- Nothing is deleted from any database until Stage 8 writes removal records.
+- The registry counts an add only between two maintenance runs; a stock added and removed within hours is missed.
+- Supabase keeps its old copy of the research rows until it is cleared by hand after the move is confirmed.

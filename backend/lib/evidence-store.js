@@ -4,6 +4,8 @@
  * A run whose required write failed is INCOMPLETE and must publish no definitive signal or prediction.
  */
 const { redact } = require('./provider');
+const { neonAdapter } = require('./research/neon');
+const RESEARCH = new Set(require('./research/config.json').tables);
 
 const PAGE = 1000;
 const ok = data => ({ state: 'OK', data, reason: null });
@@ -28,7 +30,11 @@ function client() {
   return createClient(url, key, { realtime: { transport: require('ws') } });
 }
 
-function createStore(sb = client()) {
+/**
+ * Bulky research tables live in one place only: Supabase until the storage job has copied them to Neon and set the
+ * 'research_store' flag, then Neon. Every reader and writer follows the flag, so two copies are never mixed.
+ */
+function createStore(sb = client(), research = neonAdapter()) {
   async function guard(fn) {
     if (!sb) return failed('Supabase not configured');
     try { return await fn(); } catch (e) { return failed(e.message); }
@@ -45,16 +51,32 @@ function createStore(sb = client()) {
     }
   }
 
+  let homeOfResearch = null;
+  /** The Neon adapter when this table lives there, otherwise null. An unreadable flag fails rather than guesses. */
+  async function elsewhere(table) {
+    if (!RESEARCH.has(table)) return null;
+    homeOfResearch ||= (async () => {
+      const data = must(await sb.from('system_flags').select('value,set_by,created_at').eq('flag', 'research_store').order('id', { ascending: false }).limit(1));
+      if (data?.[0]?.value !== 'neon') return { db: null };
+      if (!research) throw new Error('research data is on Neon but NEON_DATABASE_URL is not set');
+      return { db: research };
+    })().catch(e => { homeOfResearch = null; throw e; });
+    return (await homeOfResearch).db;
+  }
+
   const insert = (table, rows, onConflict) => guard(async () => {
     if (!onConflict) return failed('onConflict is required so a re-run cannot duplicate rows');
     if (!rows.length) return ok(0);
+    const db = await elsewhere(table);
+    if (db) { await db.insert(table, rows, onConflict); return ok(rows.length); }
     must(await sb.from(table).upsert(rows, { onConflict, ignoreDuplicates: true }));
     return ok(rows.length);
   });
 
   /** Plain filtered read, all pages. orderBy must be a unique key of the table (most tables: id). */
   const query = (table, { eq = {}, lte = {}, gte = {}, orderBy = ['id'] } = {}) => guard(async () => {
-    const rows = await all(() => {
+    const db = await elsewhere(table);
+    const rows = db ? await db.select(table, { eq, lte, gte, orderBy }) : await all(() => {
       let q = sb.from(table).select('*');
       for (const [op, filters] of Object.entries({ eq, lte, gte })) for (const [col, val] of Object.entries(filters)) q = q[op](col, val);
       return q;
@@ -69,7 +91,9 @@ function createStore(sb = client()) {
    */
   const getEvidenceDigest = (symbol, asOf) => guard(async () => {
     if (!Number.isFinite(Date.parse(asOf))) return failed('asOf is required');
-    const rows = await all(() => sb.from('financial_facts').select('*').eq('symbol', symbol).lte('public_at', asOf));
+    const db = await elsewhere('financial_facts');
+    const rows = db ? await db.select('financial_facts', { eq: { symbol }, lte: { public_at: asOf } })
+      : await all(() => sb.from('financial_facts').select('*').eq('symbol', symbol).lte('public_at', asOf));
     const held = await all(() => sb.from('data_quarantine').select('id,record_ref').eq('table_name', 'financial_facts').is('released_at', null));
     const bad = new Set(held.map(r => r.record_ref));
     const facts = {};
@@ -87,8 +111,10 @@ function createStore(sb = client()) {
     const end = Date.parse(asOf);
     if (!Number.isFinite(end)) return failed('asOf is required');
     const from = new Date(end - days * 86400000).toISOString().slice(0, 10);
-    const rows = await all(() => sb.from('insider_transactions').select('*').eq('symbol', symbol)
-      .gte('transaction_date', from).lte('public_at', asOf).in('code', ['P', 'S']));
+    const db = await elsewhere('insider_transactions');
+    const rows = db ? await db.select('insider_transactions', { eq: { symbol }, gte: { transaction_date: from }, lte: { public_at: asOf }, within: { code: ['P', 'S'] } })
+      : await all(() => sb.from('insider_transactions').select('*').eq('symbol', symbol)
+        .gte('transaction_date', from).lte('public_at', asOf).in('code', ['P', 'S']));
     if (!rows.length) return missing('no insider transactions stored for the window');
     const out = { symbol, asOf, days, buys: 0, sells: 0, buyValue: null, sellValue: null, unpriced: 0 };
     for (const r of rows) {
@@ -101,7 +127,11 @@ function createStore(sb = client()) {
   });
 
   const saveSnapshot = row => insert('analytics_snapshots', [row], 'kind,symbol,as_of');
-  const setFlag = (flag, value, setBy) => guard(async () => { must(await sb.from('system_flags').insert({ flag, value, set_by: setBy })); return ok(true); });
+  const setFlag = (flag, value, setBy) => guard(async () => {
+    must(await sb.from('system_flags').insert({ flag, value, set_by: setBy }));
+    if (flag === 'research_store') homeOfResearch = null;              // read it again: the home just changed
+    return ok(true);
+  });
   const getFlag = flag => guard(async () => {
     const data = must(await sb.from('system_flags').select('value,set_by,created_at').eq('flag', flag).order('id', { ascending: false }).limit(1));
     return data?.length ? ok(data[0]) : missing('flag never set');
@@ -127,7 +157,36 @@ function createStore(sb = client()) {
     return must(await sb.rpc('reserve_calls', { p_provider: provider, p_window_start: windowStart, p_n: n, p_cap: cap })) === true;
   };
 
-  return { insert, query, getEvidenceDigest, getInsiderSummary, saveSnapshot, setFlag, getFlag, startRun, reserve };
+  /** Insert or overwrite (registry rows only; research rows are append-only). */
+  const upsert = (table, rows, onConflict) => guard(async () => {
+    if (rows.length) must(await sb.from(table).upsert(rows, { onConflict }));
+    return ok(rows.length);
+  });
+  const update = (table, eq, values) => guard(async () => {
+    if (!Object.keys(eq).length) return failed('refusing to update a whole table');
+    let q = sb.from(table).update(values);
+    for (const [col, val] of Object.entries(eq)) q = q.eq(col, val);
+    must(await q);
+    return ok(true);
+  });
+  const remove = (table, eq) => guard(async () => {
+    if (!Object.keys(eq).length) return failed('refusing to delete a whole table');
+    const db = await elsewhere(table);
+    if (db) return ok(await db.remove(table, eq));
+    let q = sb.from(table).delete({ count: 'exact' });
+    for (const [col, val] of Object.entries(eq)) q = q.eq(col, val);
+    const { count, error } = await q;
+    if (error) throw new Error(error.message);
+    return ok(count);
+  });
+  /** Sizes of both databases. null = could not be measured. */
+  const usage = () => guard(async () => {
+    const own = await sb.rpc('database_bytes');
+    const onNeon = !!(await elsewhere('financial_facts'));
+    return ok({ home: onNeon ? 'neon' : 'supabase', supabase: own.error ? null : Number(own.data), neon: research ? await research.bytes().catch(() => null) : null });
+  });
+
+  return { upsert, update, remove, usage, insert, query, getEvidenceDigest, getInsiderSummary, saveSnapshot, setFlag, getFlag, startRun, reserve };
 }
 
 module.exports = { createStore, client, periodType };
