@@ -18,7 +18,7 @@ function plan({ rows, held, watched, past, now }) {
   const gone = rows.filter(r => r.status === 'ACTIVE' && !current.has(r.symbol));
   const active = rows.filter(r => r.status === 'ACTIVE').length;
   // A list that suddenly empties is far more likely a fault than a decision.
-  const heldBack = gone.length > 0 && (!current.size || gone.length > Math.max(config.massRemovalFloor, active * config.massRemovalShare));
+  const heldBack = gone.length > 0 && (!current.size || (gone.length >= config.massRemovalFloor && gone.length > active * config.massRemovalShare));
 
   const save = [], jobs = [], cancel = [];
   for (const symbol of new Set([...stored.keys(), ...current, ...P])) {

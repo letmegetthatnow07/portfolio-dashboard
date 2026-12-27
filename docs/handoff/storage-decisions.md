@@ -5,12 +5,12 @@
 ## Where data lives (each kind of data has ONE home)
 | Home | Holds |
 | --- | --- |
-| Supabase (source of truth) | Portfolio, screener, stock registry, ever-held protection, user decisions, verdict history (`multibagger_results`, `predictions`, `prediction_outcomes`), daily scores and prices |
+| Supabase (source of truth for the record) | Portfolio history, screener history, stock registry, ever-held protection, user decisions, verdict history (`multibagger_results`, `predictions`, `prediction_outcomes`), daily scores and prices |
 | Neon (research data) | `financial_facts`, `insider_transactions`, `source_documents`, `etf_holdings`, transcript text and turns |
 | Cloudflare R2 | Not used yet. Optional archive later, never a live database |
 
-Redis stays the live portfolio and watchlist (what is on the list NOW). Supabase holds the permanent record (what has EVER
-been). `storage-maintenance.js` keeps them in step. No stage moves the live lists out of Redis.
+One owner per fact: Redis is authoritative for CURRENT membership (what is held or watched now). Supabase is
+authoritative for HISTORY and protection (what has ever been). The registry is filled from Redis, never the reverse.
 Which database holds the research tables is set by the `research_store` flag, never guessed.
 All reads and writes of the Neon tables go through `backend/lib/evidence-store.js`.
 
@@ -43,11 +43,11 @@ The existing nightly Supabase backup stays. Neon is added as a weekly backup.
 ## Who builds what
 | Work | Owner |
 | --- | --- |
-| Neon tables, store routing, registry, cleanup, size guard, Neon backup | Built |
-| Transcripts: write through `evidence-store.js` only; do not edit that file | Stage 4 |
+| Neon tables, store routing, registry schema, periodic reconciliation, historical protection, cleanup, size guard, Neon backup | Storage (built) |
+| Transcripts: write through `evidence-store.js` only; do not edit that file. Each version is a `source_documents` row; every turn carries its `document_hash`, and the turn `hash` includes it | Stage 4 |
 | Track later price performance of every evaluated name, including removed ones | Stage 5 |
 | Storage and failed-cleanup alerts | Stage 7 |
-| Company name and removal reason in the registry, no hard delete of holdings | Stage 8 |
+| Write the registry directly on every successful add, remove and screen (counts, company name, CIK, past tickers, reason); no hard delete of holdings | Stage 8 |
 | "Previously evaluated" reminder, storage panel | Stage 9 |
 | Formula registry entries, insider amendment double count, sample checks against filings | Stage 10 |
 
@@ -58,3 +58,4 @@ Segment-level XBRL figures: not planned unless a rule needs them.
 - There is no record of holdings sold before now.
 - The registry counts an add only between two maintenance runs; a stock added and removed within hours is missed.
 - Supabase keeps its old copy of the research rows until it is cleared by hand after the move is confirmed.
+- A removal of 3 or more names that is also over half the list is held back and reported; nothing is deleted.

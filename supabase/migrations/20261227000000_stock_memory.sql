@@ -1,4 +1,4 @@
--- Stock memory, cleanup queue and a size reading. Adds only; no existing row is changed.
+-- Stock memory, cleanup queue, a size reading and transcript versions. No existing row is changed.
 create table if not exists public.stock_registry (
   id bigint generated always as identity primary key,          -- permanent security id
   symbol text not null unique, cik text, company_name text, past_symbols text[],
@@ -27,3 +27,9 @@ create or replace function public.database_bytes() returns bigint language sql s
   as $$ select pg_database_size(current_database()) $$;
 revoke all on function public.database_bytes() from public, anon, authenticated;
 grant execute on function public.database_bytes() to service_role;
+
+-- Transcript versions (the table is still empty), matching the research database.
+alter table public.transcript_turns add column if not exists document_hash text;
+alter table public.transcript_turns drop constraint if exists transcript_turns_symbol_event_date_turn_index_source_key;
+alter table public.transcript_turns alter column document_hash set not null;
+create unique index if not exists transcript_turns_version on public.transcript_turns (document_hash, turn_index);

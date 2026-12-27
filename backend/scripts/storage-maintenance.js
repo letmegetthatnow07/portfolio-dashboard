@@ -16,7 +16,10 @@ const { redact } = require('../lib/provider');
 
 const must = (r, label) => { if (r.state === 'FAILED') throw new Error(`${label}: ${r.reason}`); return r.data || []; };
 
-/** Copy, verify, switch. Any failure leaves Supabase as the home. Supabase rows are left in place. */
+/** A row's natural identity: the columns that make it unique. */
+const identity = (table, row) => JSON.stringify(config.conflict[table].split(',').map(c => row[c.trim()]));
+
+/** Copy, verify every row, switch. Any failure leaves Supabase as the home. Supabase rows are left in place. */
 async function moveResearch({ store, neon }) {
   const flag = await store.getFlag('research_store');
   if (flag.state === 'FAILED') throw new Error(`flags: ${flag.reason}`);
@@ -26,8 +29,9 @@ async function moveResearch({ store, neon }) {
   for (const table of config.tables) {
     const rows = must(await store.query(table), table).map(({ id, ...row }) => row);
     for (let i = 0; i < rows.length; i += config.batchSize) await neon.insert(table, rows.slice(i, i + config.batchSize), config.conflict[table]);
-    const there = await neon.count(table);
-    if (there < rows.length) throw new Error(`${table}: ${rows.length} rows here but ${there} on Neon; not switching`);
+    const there = new Set((await neon.select(table)).map(r => identity(table, r)));
+    const missing = rows.filter(r => !there.has(identity(table, r))).length;
+    if (missing) throw new Error(`${table}: ${missing} of ${rows.length} rows are not on Neon; not switching`);
     counts[table] = rows.length;
   }
   must(await store.setFlag('research_store', 'neon', 'storage-maintenance'), 'switch');

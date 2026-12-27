@@ -51,6 +51,10 @@ const row = (symbol, extra) => ({ symbol, status: 'ACTIVE', ever_held: false, ti
   t(p.heldBack && !p.jobs.length && p.save.every(r => r.status === 'ACTIVE'), 'empty lists remove nothing', p);
   p = plan({ rows: 'ABCDEFGHIJKL'.split('').map(s => row(s)), held: [], watched: ['A'], past: [], now: NOW });
   t(p.heldBack && !p.jobs.length, 'most of the list vanishing at once removes nothing');
+  p = plan({ rows: 'ABCDEF'.split('').map(s => row(s)), held: [], watched: ['A'], past: [], now: NOW });
+  t(p.heldBack && !p.jobs.length, 'five of six vanishing removes nothing', p.jobs);
+  p = plan({ rows: [row('A'), row('B')], held: [], watched: ['A'], past: [], now: NOW });
+  t(!p.heldBack && p.jobs.length === 1, 'one removal from a short list is a normal removal');
   t(decide(row('X', { status: 'REMOVED' }), { held: [], watched: [], past: [] }) === 'DELETE', 'eligible');
   t(decide(row('X', { status: 'REMOVED' }), { held: [], watched: ['X'], past: [] }) === 'CANCELLED', 'rechecked: back on the list');
   t(decide(row('X', { status: 'REMOVED' }), { held: [], watched: [], past: ['X'] }) === 'PROTECTED', 'rechecked: was held');
@@ -68,8 +72,8 @@ const row = (symbol, extra) => ({ symbol, status: 'ACTIVE', ever_held: false, ti
   t(!removed.some(([tb]) => /transcript|predictions|multibagger|daily/.test(tb)) && updates[0].status === 'DONE' && saved[0].payload.insidersComplete === false, 'history and transcripts kept, status reset');
 
   const short = { getFlag: async () => ({ state: 'MISSING' }), query: async () => ({ state: 'OK', data: [{ id: 1, hash: 'a' }] }), setFlag: async () => { throw new Error('must not switch'); } };
-  const neon = { ensureSchema: async () => {}, insert: async () => {}, count: async () => 0 };
-  t(await moveResearch({ store: short, neon }).then(() => false, e => /not switching/.test(e.message)), 'a short copy does not switch');
+  const neon = { ensureSchema: async () => {}, insert: async () => {}, select: async () => [{ hash: 'other' }] };   // same count, different row
+  t(await moveResearch({ store: short, neon }).then(() => false, e => /not switching/.test(e.message)), 'the same number of rows but a different one does not switch');
 
   const sql = [];
   const a = adapter(async text => { sql.push(text); return { rows: [], rowCount: 0 }; });

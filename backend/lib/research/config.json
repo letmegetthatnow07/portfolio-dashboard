@@ -11,6 +11,6 @@
   "failAt": 0.95,
   "graceDays": 30,
   "massRemovalShare": 0.5,
-  "massRemovalFloor": 5,
+  "massRemovalFloor": 3,
   "batchSize": 500
 }

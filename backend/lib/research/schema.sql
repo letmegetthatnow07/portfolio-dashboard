@@ -7,3 +7,8 @@ create table if not exists public.transcript_turns (id bigint generated always a
 create index if not exists financial_facts_lookup on public.financial_facts (symbol, concept, period_end desc);
 create index if not exists insider_transactions_lookup on public.insider_transactions (symbol, transaction_date desc);
 create index if not exists source_documents_lookup on public.source_documents (symbol, source);
+-- A corrected transcript is a new version (its own source_documents row); the original stays.
+alter table public.transcript_turns add column if not exists document_hash text;
+alter table public.transcript_turns drop constraint if exists transcript_turns_symbol_event_date_turn_index_source_key;
+alter table public.transcript_turns alter column document_hash set not null;
+create unique index if not exists transcript_turns_version on public.transcript_turns (document_hash, turn_index);
