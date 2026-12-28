@@ -1,0 +1,82 @@
+{
+  "note": "FRED H.10 daily exchange rates. usdPerUnit: true = dollars per unit of the currency; false = units per dollar.",
+  "maxAgeDays": 10,
+  "series": {
+    "EUR": {
+      "id": "DEXUSEU",
+      "usdPerUnit": true
+    },
+    "GBP": {
+      "id": "DEXUSUK",
+      "usdPerUnit": true
+    },
+    "AUD": {
+      "id": "DEXUSAL",
+      "usdPerUnit": true
+    },
+    "NZD": {
+      "id": "DEXUSNZ",
+      "usdPerUnit": true
+    },
+    "CAD": {
+      "id": "DEXCAUS",
+      "usdPerUnit": false
+    },
+    "JPY": {
+      "id": "DEXJPUS",
+      "usdPerUnit": false
+    },
+    "CNY": {
+      "id": "DEXCHUS",
+      "usdPerUnit": false
+    },
+    "TWD": {
+      "id": "DEXTAUS",
+      "usdPerUnit": false
+    },
+    "INR": {
+      "id": "DEXINUS",
+      "usdPerUnit": false
+    },
+    "KRW": {
+      "id": "DEXKOUS",
+      "usdPerUnit": false
+    },
+    "BRL": {
+      "id": "DEXBZUS",
+      "usdPerUnit": false
+    },
+    "MXN": {
+      "id": "DEXMXUS",
+      "usdPerUnit": false
+    },
+    "CHF": {
+      "id": "DEXSZUS",
+      "usdPerUnit": false
+    },
+    "SEK": {
+      "id": "DEXSDUS",
+      "usdPerUnit": false
+    },
+    "NOK": {
+      "id": "DEXNOUS",
+      "usdPerUnit": false
+    },
+    "DKK": {
+      "id": "DEXDNUS",
+      "usdPerUnit": false
+    },
+    "HKD": {
+      "id": "DEXHKUS",
+      "usdPerUnit": false
+    },
+    "SGD": {
+      "id": "DEXSIUS",
+      "usdPerUnit": false
+    },
+    "ZAR": {
+      "id": "DEXSFUS",
+      "usdPerUnit": false
+    }
+  }
+}

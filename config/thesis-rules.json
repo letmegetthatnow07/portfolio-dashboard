@@ -15,7 +15,7 @@
     "minimum": 3
   },
   "notYetDefined": {
-    "ifrs_going_concern": "Stored text pattern covers US wording only (a Stage 3 file)."
+    "ifrs_going_concern": "US and IFRS sentences are read; statements filed as 40-F or 6-K attachments are not opened."
   },
   "revenueGrowth": {
     "floor": 0.08,

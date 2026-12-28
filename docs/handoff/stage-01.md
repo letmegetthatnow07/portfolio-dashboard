@@ -64,3 +64,9 @@ Sector metric and 4 peers, persistence on new data only, ADR conversion, bear-ca
 - Non-USD reporters: forward P/E is no longer derived from a USD price and local-currency EPS. FX conversion and ADR ratios are still not built (no verified source), so buying stays blocked.
 - Shock trial: with the switch off, each run shows what the rules would have changed for holdings with a recorded shock (analytics_snapshots kind 'shock_trial').
 - For Stage 2: the 52WeekShareChange field in daily-update.js is still unconfirmed against a real response.
+
+## Part 11
+- Thesis: going concern now reads IFRS wording, including negations; goingConcernConditional is ignored. A 40-F or 6-K since the last annual report with no hit is UNVERIFIED.
+- Currency trial: config/fx.json (FRED series) and a run-summary table. Converts forward P/E only when FMP says the US line is not an ADR. No verdict reads it; register the calculation in docs/formulas before it is ever used.
+- ADR ratios: no verified source. ADRs stay blocked.
+- Not done, raised by Stage 2: route multibagger-screen.js through provider.js so provider caps count it.

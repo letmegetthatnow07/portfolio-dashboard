@@ -99,22 +99,35 @@ function salesEvidence(rows, asOf) {
   return { state: run(series(rows, 'q:ocf', asOf), 0, 2) ? 'NONE' : 'UNKNOWN' };
 }
 
-// US GAAP wording. Phrase rules only; anything that does not clearly fit is UNVERIFIED for a person to read.
-const NEGATED = /\b(no|not any) substantial doubt\b|\bdo(es)? not raise substantial doubt\b/i;
+// US GAAP ("substantial doubt") and IFRS ("material uncertainty ... significant doubt") wording. Phrase rules only:
+// anything that does not clearly fit is UNVERIFIED, for a person to read.
+const DOUBT = '(?:(?:substantial|significant) doubt|material uncertaint(?:y|ies))';
+const re = source => new RegExp(source, 'i');
+const NEGATED = re([
+  '\\b(?:no|not any|without any)\\s+(?:\\w+\\s+)?' + DOUBT,
+  '\\bnot aware of any\\s+(?:\\w+\\s+)?' + DOUBT,
+  '\\bdo(?:es)? not (?:raise|cast|indicate)\\s+(?:\\w+\\s+)?' + DOUBT,
+  DOUBT + '[^.]{0,60}\\b(?:do|does) not exist\\b',
+].join('|'));
 const NOT_RELIEVED = /\b(not|unable to)\b[^.]{0,60}\b(alleviat|mitigat)/i;
 const PLANNED = /\b(intend|expect|plan|believe|seek|design)\w*\b[^.]{0,80}\b(alleviate|mitigate)\b/i;
-const RELIEVED = /\b(is|are|was|were|has been|have been)\s+(\w+\s+){0,2}(alleviated|mitigated)\b|\b(alleviates|mitigates|alleviated|mitigated) (the |such |this )?substantial doubt\b/i;
-const RAISED = /\b(raise[sd]?|there is|there exists|exists|indicates?)\b[^.]{0,80}\bsubstantial doubt\b|\bsubstantial doubt\b[^.]{0,120}\b(exists|remains)\b/i;
+const RELIEVED = re('\\b(?:is|are|was|were|has been|have been)\\s+(?:\\w+\\s+){0,2}(?:alleviated|mitigated)\\b|\\b(?:alleviates|mitigates|alleviated|mitigated) (?:the |such |this )?' + DOUBT);
+const ASKING = re('\\b(?:whether|if)\\b[^.]{0,80}' + DOUBT);
+const RAISED = re([
+  '\\b(?:raise[sd]?|there is|there are|there exists|exists?|indicates?)\\b[^.]{0,80}' + DOUBT,
+  DOUBT + '[^.]{0,120}\\b(?:exists?|remains?)\\b',
+  '\\bmay cast\\s+(?:\\w+\\s+)?(?:substantial|significant) doubt',          // the standard IFRS sentence: not hypothetical
+].join('|'));
 
 function classifyGoingConcern(sentence) {
   if (NEGATED.test(sentence)) return 'NO_DOUBT';
   if (NOT_RELIEVED.test(sentence)) return 'BROKEN';
-  if (PLANNED.test(sentence)) return 'UNVERIFIED';
+  if (PLANNED.test(sentence) || ASKING.test(sentence)) return 'UNVERIFIED';
   if (RELIEVED.test(sentence)) return 'WATCH';
   return RAISED.test(sentence) ? 'BROKEN' : 'UNVERIFIED';
 }
 
-const PERIODIC = /^(10-K|10-Q|20-F)(\/A)?$/;
+const PERIODIC = /^(10-K|10-Q|20-F|40-F)(\/A)?$/;
 /**
  * filing = { status: latest sec_ingest_status payload, snapshots: filing_flags rows [{as_of, payload}] }.
  * Looks at the newest periodic report and everything filed after it. Finding nothing is not proof (the stored text
@@ -130,8 +143,8 @@ function goingConcernRule(filing, asOf) {
     .map(f => ({ sentence: f.sentence, reading: classifyGoingConcern(f.sentence), accession: s.payload.accession, form: s.payload.form, url: s.payload.url })));
   const hit = ['BROKEN', 'UNVERIFIED', 'WATCH'].map(k => evidence.find(e => e.reading === k)).find(Boolean);
   if (hit) return { ...rule('going_concern', hit.reading, `${hit.form} ${hit.accession}`), evidence };
-  // foreign reports use other wording ("material uncertainty") that the stored pattern does not catch
-  if (/^20-F/.test(public_[at].payload.form)) return rule('going_concern', 'UNVERIFIED', 'IFRS wording is not covered');
+  // 40-F and 6-K reports often put the financial statements in attachments, which are not opened: silence proves nothing
+  if (public_.slice(0, at + 1).some(s => /^(40-F|6-K)/.test(s.payload?.form || ''))) return rule('going_concern', 'UNVERIFIED', 'financial statements may be in attachments that are not read');
   return { ...rule('going_concern', 'NOT_FOUND'), evidence };
 }
 

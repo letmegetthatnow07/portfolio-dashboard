@@ -25,6 +25,7 @@ const { getCik, secGet } = require('../lib/shared/sec');
 const { peerComparison } = require('../lib/sec/peers');
 const { PARAMS } = require('../lib/shared/params');
 const fs = require('fs');
+const FX = require('../../config/fx.json');
 const { evaluateThesis, salesEvidence } = require('../lib/thesis');
 const { createStore } = require('../lib/evidence-store');
 const COHORT_BUDGET_MS = 10 * 60000;
@@ -203,7 +204,47 @@ async function main() {
   }
 
   // TRIAL: every filer with the same SEC industry code, without the company itself. Recorded only; no verdict reads it.
-  const peerCache = new Map(), cohortRows = [], thesisRows = [], shockRows = [];
+  const peerCache = new Map(), cohortRows = [], thesisRows = [], shockRows = [], fxRows = [];
+  const fxCache = new Map(), bases = parse(await redis.get('share_basis')) || {};
+
+  // TRIAL: convert a foreign reporter's forward earnings into dollars. Shown only; no verdict reads it.
+  async function usdRate(currency) {
+    const meta = FX.series[currency], key = process.env.FRED_API_KEY;
+    if (!meta) return { reason: `no exchange rate series for ${currency}` };
+    if (!key) return { reason: 'FRED_API_KEY is not set' };
+    if (!fxCache.has(currency)) fxCache.set(currency, (async () => {
+      const res = await fetch(`https://api.stlouisfed.org/fred/series/observations?series_id=${meta.id}&sort_order=desc&limit=15&file_type=json&api_key=${key}`, { signal: AbortSignal.timeout(10000) });
+      if (!res.ok) return { reason: `FRED answered ${res.status}` };
+      const hit = ((await res.json()).observations || []).find(o => Number(o.value) > 0 && o.date <= RUN_AT.slice(0, 10));
+      if (!hit || (Date.parse(RUN_AT) - Date.parse(hit.date)) / DAY > FX.maxAgeDays) return { reason: 'no recent exchange rate' };
+      return { rate: meta.usdPerUnit ? Number(hit.value) : 1 / Number(hit.value), date: hit.date };
+    })().catch(() => ({ reason: 'exchange rate unavailable' })));      // never log the address: it holds the key
+    return fxCache.get(currency);
+  }
+
+  /** Is the US line an ADR, and what does it trade at? From the FMP profile; kept 30 days (price is never kept). */
+  async function listing(symbol) {
+    if (!fmpKey) return { isAdr: null, price: null };
+    try {
+      const res = await fetch(`https://financialmodelingprep.com/stable/profile?symbol=${encodeURIComponent(symbol)}&apikey=${fmpKey}`, { signal: AbortSignal.timeout(10000) });
+      const row = res.ok ? (await res.json())?.[0] : null;
+      const known = bases[symbol] && Date.parse(RUN_AT) - Date.parse(bases[symbol].asOf) < 30 * DAY ? bases[symbol].isAdr : null;
+      const isAdr = typeof row?.isAdr === 'boolean' ? row.isAdr : known;
+      if (typeof row?.isAdr === 'boolean') bases[symbol] = { asOf: RUN_AT, source: 'FMP', isAdr };
+      return { isAdr, price: row?.currency === 'USD' && row.price > 0 ? row.price : null };
+    } catch (_) { return { isAdr: null, price: null }; }
+  }
+
+  async function currencyCheck(symbol, inputs, stock) {
+    const currency = String(inputs.profile?.currency || '').toUpperCase();
+    if (!currency || currency === 'USD') return;
+    const fx = await usdRate(currency), line = await listing(symbol);
+    const price = stock?.current_price > 0 ? stock.current_price : line.price, eps = inputs.estimates?.firstEps;
+    const basis = line.isAdr === false ? 'ordinary share' : line.isAdr === true ? 'ADR, ratio unknown' : 'unknown';
+    const ready = line.isAdr === false && fx.rate && price > 0 && eps > 0;
+    fxRows.push({ symbol, currency, basis, rate: fx.rate ?? null, date: fx.date ?? null, forwardPE: ready ? price / (eps * fx.rate) : null,
+      reason: ready ? null : line.isAdr === true ? 'the ADR ratio has no verified source' : line.isAdr == null ? 'share type unknown' : fx.reason || 'price or forward earnings missing' });
+  }
   const evidence = createStore();                // NOT `store`: that is mb-store, which saves the history
 
   // TRIAL: kill criteria from stored SEC facts, for holdings and passing names. Recorded only; no verdict reads it.
@@ -252,6 +293,7 @@ async function main() {
     }
     if (mb.isEtfProfile(inputs.profile)) return { result: mb.screen({ symbol, profile: inputs.profile, isETF: true, source, held }) };   // consistent NOT_APPLICABLE in every store
     const cohort = mb.isEtfProfile(inputs.profile) ? null : await cohortReading(symbol);
+    if (!mb.isEtfProfile(inputs.profile)) { try { await currencyCheck(symbol, inputs, stock); } catch (e) { console.warn(`  currency check ${symbol}: ${e.message}`); } }
     const sectorKey = mb.sectorKeyFor(stock?.industry, stock?.sector, inputs.profile.finnhubIndustry, inputs.profile.fmpIndustry, inputs.profile.fmpSector);
     await ensureSector(sectorKey);
     const args = { asOf: RUN_AT, symbol, ...inputs, stock, filing, earnings, sectorHealth: await sectorHealthFor(symbol, sectorKey), surprises, prev, source, held };
@@ -392,6 +434,14 @@ async function main() {
           '| Stock | Shock | Now | With shock rules | Median price used |', '|---|---|---|---|---|',
           ...shockRows.map(r => `| ${r.symbol} | ${r.shock} | ${cell(r.now)} | ${cell(r.would)} | ${r.medianUsed ? 'yes' : 'no'} |`), '', ''].join('\n'));
       } catch (e) { console.warn(`  shock summary not written: ${e.message}`); }
+    }
+    if (fxRows.length) {
+      try { await redis.set('share_basis', JSON.stringify(bases)); } catch (e) { console.warn(`  share basis not saved: ${e.message}`); }
+      if (process.env.GITHUB_STEP_SUMMARY) try {
+        fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, ['### Foreign-currency names (trial, buying stays blocked)', '',
+          '| Stock | Reports in | US line | Dollars per unit | Rate date | Converted forward P/E | Why not |', '|---|---|---|---|---|---|---|',
+          ...[...new Map(fxRows.map(r => [r.symbol, r])).values()].map(r => `| ${r.symbol} | ${r.currency} | ${r.basis} | ${r.rate ? r.rate.toPrecision(4) : '-'} | ${r.date || '-'} | ${r.forwardPE ? r.forwardPE.toFixed(1) : '-'} | ${r.reason || '-'} |`), '', ''].join('\n'));
+      } catch (e) { console.warn(`  currency summary not written: ${e.message}`); }
     }
     blob.runStats = { at: new Date().toISOString(), mode: FORCE ? 'force' : ONLY ? `only:${ONLY}` : WATCHLIST_ONLY ? 'watchlist-only' : 'scheduled',
       portfolioChecked: checked, portfolioNotDue: skippedFresh, watchlistScreened: queue.length, failed: runFailures.length,

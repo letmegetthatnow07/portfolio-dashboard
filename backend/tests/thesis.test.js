@@ -72,7 +72,21 @@ let g = gc([snap('10-Q', flag(doubt))]);
 t(g.state === 'BROKEN' && g.evidence[0].sentence === doubt && g.evidence[0].accession === '0001-26-1' && g.evidence[0].url, 'sentence and filing kept', g);
 t(gc([snap('10-Q', [])]).state === 'NOT_FOUND' && evaluateThesis(healthy({}), screen, AS, { status: { state: 'OK' }, snapshots: [snap('10-Q', [])] }).state === 'INTACT', 'nothing found is noted, not proof');
 t(gc([snap('10-Q', [])], 'INSUFFICIENT_HISTORY').state === 'UNVERIFIED' && gc([]).state === 'UNVERIFIED' && gc([snap('8-K', [])]).state === 'UNVERIFIED', 'incomplete coverage');
-t(gc([snap('20-F', [])]).state === 'UNVERIFIED', 'IFRS report: wording not covered');
+t(gc([snap('20-F', [])]).state === 'NOT_FOUND', 'a 20-F is read like any annual report');
+t(gc([snap('40-F', [])]).state === 'UNVERIFIED' && gc([snap('6-K', [], '2026-12-01'), snap('20-F', [], '2026-04-01')]).state === 'UNVERIFIED', 'attachments not read: silence proves nothing');
+t(gc([snap('40-F', flag(doubt))]).state === 'BROKEN', 'a warning found in a 40-F still counts');
+t(gc([snap('10-Q', [{ rule: 'goingConcernConditional', sentence: doubt }])]).state === 'NOT_FOUND', 'conditional wording is ignored');
+const ifrs = [
+  ['These events indicate that a material uncertainty exists that may cast significant doubt on the group\'s ability to continue as a going concern.', 'BROKEN'],
+  ['A material uncertainty exists which may cast significant doubt on the Company\'s ability to continue as a going concern.', 'BROKEN'],
+  ['There are material uncertainties that may cast significant doubt on going concern.', 'BROKEN'],
+  ['There are no material uncertainties that may cast significant doubt on the ability to continue as a going concern.', 'NO_DOUBT'],
+  ['Management is not aware of any material uncertainties related to going concern.', 'NO_DOUBT'],
+  ['These conditions do not cast significant doubt on the going concern assumption.', 'NO_DOUBT'],
+  ['The directors assess whether a material uncertainty exists in relation to going concern.', 'UNVERIFIED'],
+  ['There is no assurance of funding, which indicates a material uncertainty about going concern.', 'BROKEN'],
+];
+for (const [sentence, want] of ifrs) t(classifyGoingConcern(sentence) === want, `IFRS ${want}: ${sentence.slice(0, 50)}`, classifyGoingConcern(sentence));
 t(gc([snap('10-K', flag(doubt), '2026-03-01'), snap('10-Q', [], '2026-11-05')]).state === 'NOT_FOUND', 'a newer report replaces an older warning');
 
 console.log(fail ? `FAILED ${fail}` : `OK: ${pass} thesis tests passed`);
