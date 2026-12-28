@@ -559,9 +559,18 @@ function qualityGate(stock, exitMode) {
   return { state: 'PASS', q, need, reason: `Quality score ${q.toFixed(1)} clears the ${need.toFixed(1)} bar.` };
 }
 
+const PRICE_RATIOS = Object.freeze(['peTTM', 'peBasicExclExtraTTM', 'peExclExtraTTM', 'peNormalizedAnnual', 'forwardPE', 'psTTM', 'psAnnual']);
+/** Median of the last 20 closes against the latest close; null without 20 sessions. */
+function medianPriceRatio(bars) {
+  const c = (bars || []).map(b => b?.c).filter(x => typeof x === 'number' && x > 0).slice(-20);
+  if (c.length < 20) return null;
+  const s = [...c].sort((a, b) => a - b);
+  return (s[9] + s[10]) / 2 / c[c.length - 1];
+}
+
 // ── The screen ───────────────────────────────────────────────────────────────
 /** held: caller states whether the position is actually owned. Ownership is never inferred from prev.status. */
-function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null, earnings = null, surprises = null, sectorHealth = null, estimates = null, prev = null, isETF = false, source = 'watchlist', held = false, priceBars = null, asOf = null, switches = SHARED.switches }) {
+function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null, earnings = null, surprises = null, sectorHealth = null, estimates = null, prev = null, isETF = false, source = 'watchlist', held = false, priceBars = null, asOf = null, switches = SHARED.switches, salesEvidence = null }) {
   const clock = asOf ? Date.parse(asOf) : Date.now();          // one clock for every age and window in this verdict
   const now = new Date(clock).toISOString();
   // The quality engine only scores PORTFOLIO stocks. A watchlist result must stay UNVERIFIED even if a record is passed in by mistake.
@@ -570,7 +579,13 @@ function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null
   if (isETF || isFundLikeRecord(stock)) {
     return { symbol, name: nm, source, held, asOf: now, verdict: 'NOT_APPLICABLE', status: 'NOT_APPLICABLE', isCompounder: false, score: null, flags: [], reasons: ['ETFs and funds are not screened: the multibagger test applies to individual operating companies.'], confidence: 'LOW' };
   }
-  const m = metric;
+  // While a shock is open, price-based ratios use the typical (20-session median) price, not the price on the day.
+  // A market-wide shock applies to every name, including watchlist names, which have no record of their own.
+  const market = sectorHealth?._marketShock;
+  const marketOpen = market?.active && (asOf ? Date.parse(asOf) : Date.now()) - Date.parse(market.asOf) < 7 * DAY_MS ? market : null;
+  const shock = switches.shockRules ? (stock?.shock?.active ? stock.shock : marketOpen) : null;
+  const priceRatio = shock ? medianPriceRatio(priceBars) : null;
+  const m = priceRatio ? Object.fromEntries(Object.entries(metric).map(([k, v]) => [k, PRICE_RATIOS.includes(k) && typeof v === 'number' ? v * priceRatio : v])) : metric;
   const est = estimates || null;
   const pct = (...k) => { const v = num(m, ...k); return v == null ? null : v / 100; };
   const rev3 = pct('revenueGrowth3Y'), rev5 = pct('revenueGrowth5Y'), revYoY = pct('revenueGrowthTTMYoy', 'revenueGrowthQuarterlyYoy');
@@ -583,12 +598,16 @@ function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null
   const icov = num(m, 'netInterestCoverageTTM', 'netInterestCoverageAnnual');
   const cashM = num(m, 'cashAndEquivalentsAnnual'), debtM = num(m, 'totalDebtAnnual'), bvps = num(m, 'bookValuePerShareAnnual');
   const { de, raw: deRaw, unit: deUnit } = readDebtToEquity(m, profile);
-  const marketCapM = num(m, 'marketCapitalization') ?? (typeof profile.marketCapitalization === 'number' && profile.marketCapitalization > 0 ? profile.marketCapitalization : null);
+  const rawCapM = num(m, 'marketCapitalization') ?? (typeof profile.marketCapitalization === 'number' && profile.marketCapitalization > 0 ? profile.marketCapitalization : null);
+  const marketCapM = rawCapM != null && priceRatio ? rawCapM * priceRatio : rawCapM;   // same price basis as the ratios
   const ret52 = num(m, '52WeekPriceReturnDaily');
-  // forward P/E: Finnhub rarely supplies one, so derive it from the nearest forward consensus EPS
-  const estPrice = stock?.current_price > 0 ? stock.current_price
+  // Price and earnings estimates must be in the same currency before one is divided by the other.
+  const foreignCurrency = typeof profile.currency === 'string' && profile.currency && profile.currency.toUpperCase() !== 'USD' ? profile.currency.toUpperCase() : null;
+  // forward P/E: Finnhub rarely supplies one, so derive it from the nearest forward consensus EPS (never across currencies)
+  const spot = stock?.current_price > 0 ? stock.current_price
     : (profile.marketCapitalization > 0 && profile.shareOutstanding > 0 ? profile.marketCapitalization / profile.shareOutstanding : null);
-  const fwdPE = posNum(m, 'forwardPE') ?? (estPrice && est?.firstEps > 0 ? estPrice / est.firstEps : null);
+  const estPrice = spot != null && priceRatio ? spot * priceRatio : spot;
+  const fwdPE = posNum(m, 'forwardPE') ?? (!foreignCurrency && estPrice && est?.firstEps > 0 ? estPrice / est.firstEps : null);
 
   const base = { symbol, name: nm, source, held, asOf: now, params: { exitTax: PARAMS.EXIT_TAX, horizon: PARAMS.HORIZON_YEARS } };
   // Missing data must not erase a confirmed state (see preserveOrExpire): kept, marked STALE, no buying, expires after 30 days
@@ -625,8 +644,14 @@ function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null
     const salesSeen = posNum(m, 'revenuePerShareTTM', 'revenuePerShareAnnual', 'revenueTTM', 'revenueAnnual') != null || revYoY != null || rev3 != null || rev5 != null;
     if (!salesSeen && marketCapM == null) return noData('The data provider returned no financial data for this ticker (often a brand-new listing or an unsupported symbol). It is retried on the next run.', 'PROVIDER_EMPTY');
     if (!salesSeen) {
-      if (prev && (prev.status === 'PASS' || prev.status === 'FAIL')) return noData('Reported sales are no longer available; keeping the last confirmed assessment.', 'PRE_REVENUE');
-      const why = 'Pre-revenue: no sales or earnings are reported yet, so there is nothing to value or project. It cannot qualify until revenue appears; it is re-checked on the normal schedule.';
+      const filings = salesEvidence?.state;
+      if (filings === 'REPORTED') return noData('SEC filings show sales, but the data provider returns none. This is missing data, not a company without sales.', 'PROVIDER_GAP');
+      if (filings === 'ENDED') return noData('SEC filings show that sales have stopped. Review this company; the last assessment is not current.', 'SALES_ENDED');
+      // An earlier "pre-revenue" result is not proof that there were ever sales.
+      // Only a SCORED earlier result had sales: a pre-revenue result never has a score.
+      const hadSales = prev && prev.score != null;
+      if (hadSales) return noData('Reported sales are no longer available; keeping the last confirmed assessment.', 'PROVIDER_GAP');
+      const why = `Pre-revenue: no sales or earnings are reported yet, so there is nothing to value or project. ${filings === 'NONE' ? 'Stored SEC filings show no sales either.' : 'Not yet confirmed from SEC filings.'} It is re-checked on the normal schedule.`;
       return { ...base, verdict: 'UNPROVEN_PROFITABILITY', rawVerdict: 'UNPROVEN_PROFITABILITY', status: 'FAIL', rawStatus: 'FAIL', pending: null, isCompounder: false, score: null, scoreParts: {}, stage: null, timing: 'OK', confidence: 'LOW', stale: false, noDataCode: 'PRE_REVENUE',
         qualityGate: gate, industry: { key: indKey, label: ind.label, scope: ind.scope }, qualitySignal: qualitySignalOf(stock), earningsSig: null,
         thesis: { state: 'UNPROVEN', brokenReasons: [], checkedAt: now }, pricing: 'OK', action: held ? 'HOLD_WATCH' : 'NOT_QUALIFIED',
@@ -711,8 +736,6 @@ function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null
   let timing = 'OK';
   if ((px && sma200 && px / sma200 - 1 > 0.35) || (ret52 != null && ret52 > 100)) timing = 'EXTENDED';
   else if (!(px > 0 && sma200 > 0 && ret52 != null)) timing = 'UNVERIFIED';
-  // Price and earnings estimates must be in the same currency before a valuation can lead to buying.
-  const foreignCurrency = typeof profile.currency === 'string' && profile.currency && profile.currency.toUpperCase() !== 'USD' ? profile.currency.toUpperCase() : null;
 
   // Business-dying test
   const shrinking = (rev3 != null && rev3 < 0) || (revYoY != null && revYoY < -0.02) ||
@@ -892,8 +915,7 @@ function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null
   const thesisState = thesisBroken ? 'BROKEN' : (rawVerdict === 'NOT_MULTIBAGGER' || unproven ? 'UNPROVEN' : 'INTACT');
 
   // A shock recorded by the daily engine: no new buying while it is open. It never removes a pass or sells.
-  const shock = switches.shockRules && stock?.shock?.active ? stock.shock : null;
-  if (shock) flag('SHOCK', 'amber', `A ${String(shock.type || 'market').toLowerCase()} shock that began ${shock.startDate || 'recently'} is still open. No new buying until it closes.`);
+  if (shock) flag('SHOCK', 'amber', `A ${String(shock.type || 'market').toLowerCase()} shock that began ${shock.startDate || 'recently'} is still open. No new buying until it closes.${priceRatio ? ' Valuation uses the 20-session median price.' : ''}${secRaw?.price?.carried ? ` Sector price reading carried from ${String(secRaw.price.carriedFrom).slice(0, 10)}.` : ''}`);
 
   // portfolioAction depends on ownership. "Add" needs a passed quality gate AND a fully confirmed sector.
   const oldCaution = !!stock && (['WATCH', 'IDIOSYNCRATIC_DECAY'].includes(qualitySignalOf(stock)) || stock.regime === 'IDIOSYNCRATIC_DECAY' || gate.state === 'FAIL');

@@ -40,5 +40,8 @@ const twd = S({ profile: { currency: 'TWD' } });
 t(twd.action !== 'HOLD_AND_ADD' && twd.flags.some(f => f.code === 'CURRENCY_UNVERIFIED'), 'non-dollar reporter: no add', twd.action);
 t(S({ profile: { currency: 'USD' } }).action === 'HOLD_AND_ADD', 'dollar reporter unaffected');
 
+// currency: a dollar price is never divided by local-currency earnings
+const usd = S({ profile: { currency: 'USD' } }), local = S({ profile: { currency: 'TWD' } });
+t(usd.growth.epsFwdImplied > 0 && local.growth.epsFwdImplied === null, 'no forward P/E across currencies', [usd.growth.epsFwdImplied, local.growth.epsFwdImplied]);
 console.log(fail ? `FAILED ${fail}` : `OK: ${pass} no-ai tests passed`);
 process.exit(fail ? 1 : 0);

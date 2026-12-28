@@ -25,10 +25,11 @@ const { getCik, secGet } = require('../lib/shared/sec');
 const { peerComparison } = require('../lib/sec/peers');
 const { PARAMS } = require('../lib/shared/params');
 const fs = require('fs');
-const { evaluateThesis } = require('../lib/thesis');
+const { evaluateThesis, salesEvidence } = require('../lib/thesis');
 const { createStore } = require('../lib/evidence-store');
 const COHORT_BUDGET_MS = 10 * 60000;
-const MIN_VALID_PEERS = 4;                                        // plan, Stage 1: fewer comparable companies means unknown
+const MIN_VALID_PEERS = 4;
+const HISTORY_PENDING_MAX = 300;                               // newest results kept while Supabase is unavailable                                        // plan, Stage 1: fewer comparable companies means unknown
 const path = require('path');
 require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
 const { createClient } = require('redis');
@@ -137,6 +138,8 @@ async function main() {
   const sectorCache = parse(await redis.get('sector_health')) || { data: {} };
   const sectorFund = parse(await redis.get('sector_fundamentals')) || { data: {} };
   const sectorData = {};
+  const marketShock = (portfolio.stocks || []).map(x => x.shock).find(x => x?.active && x.type === 'MARKET') || null;
+  sectorData._marketShock = sectorCache.data._marketShock = marketShock ? { ...marketShock, asOf: RUN_AT } : null;
   let spyBars = null, timingLeft = TIMING_MAX;
   const RUN_AT = new Date().toISOString();                       // one clock for the whole run
   const labels = parse(await redis.get('industry_labels')) || {};
@@ -165,10 +168,13 @@ async function main() {
   async function ensureSector(etf) {
     if (!etf) return;
     const hit = sectorCache.data[etf];
-    if (hit && Date.parse(RUN_AT) - new Date(hit.asOf).getTime() < DAY) { sectorData[etf] = hit; return; }
+    if (hit && !(PARAMS.switches.shockRules && marketShock) && Date.parse(RUN_AT) - new Date(hit.asOf).getTime() < DAY) { sectorData[etf] = hit; return; }
     const keep = hit?.price && hit.priceAsOf && Date.parse(RUN_AT) - new Date(hit.priceAsOf).getTime() < PRICE_MAX_AGE_MS;
     const entry = { asOf: RUN_AT, price: keep ? hit.price : null, priceAsOf: keep ? hit.priceAsOf : null, fund: null };
-    if (polyKey || fmpKey) {
+    // A market-wide shock: the sector price reading is carried (still dropped after 7 days), not refreshed on shock prices.
+    const carried = PARAMS.switches.shockRules && !!marketShock;   // never re-read a sector price on shock prices
+    if (carried && keep) entry.price = { ...hit.price, carried: true, carriedFrom: hit.priceAsOf };
+    if (!carried && (polyKey || fmpKey)) {
       try {
         if (!spyBars) {
           const s = await mb.fetchBars('SPY', barKeys);
@@ -197,17 +203,27 @@ async function main() {
   }
 
   // TRIAL: every filer with the same SEC industry code, without the company itself. Recorded only; no verdict reads it.
-  const peerCache = new Map(), cohortRows = [], thesisRows = [];
-  const store = createStore();
+  const peerCache = new Map(), cohortRows = [], thesisRows = [], shockRows = [];
+  const evidence = createStore();                // NOT `store`: that is mb-store, which saves the history
 
   // TRIAL: kill criteria from stored SEC facts, for holdings and passing names. Recorded only; no verdict reads it.
+  const factsCache = new Map();
+  const factsFor = symbol => {
+    if (!factsCache.has(symbol)) factsCache.set(symbol, evidence.query('financial_facts', { eq: { symbol } }));
+    return factsCache.get(symbol);
+  };
+
   async function thesisCheck(symbol, result, held) {
     if (!held && result.status !== 'PASS') return;
     try {
-      const facts = await store.query('financial_facts', { eq: { symbol } });
-      const out = evaluateThesis(facts.state === 'OK' ? facts.data : [], result, RUN_AT.slice(0, 10));
+      const facts = await factsFor(symbol);
+      const flags = await evidence.query('analytics_snapshots', { eq: { kind: 'filing_flags', symbol } });
+      const status = await evidence.query('analytics_snapshots', { eq: { kind: 'sec_ingest_status', symbol } });
+      const latest = (status.data || []).sort((a, b) => String(b.as_of).localeCompare(String(a.as_of)))[0];
+      const filing = { snapshots: flags.data || [], status: latest?.payload || null };
+      const out = evaluateThesis(facts.state === 'OK' ? facts.data : [], result, RUN_AT.slice(0, 10), filing);
       thesisRows.push({ symbol, ...out, factsState: facts.state });
-      if (facts.state !== 'FAILED') await store.saveSnapshot({ kind: 'thesis', symbol, as_of: `${RUN_AT.slice(0, 10)}T00:00:00Z`, payload: out });
+      if (facts.state !== 'FAILED') await evidence.saveSnapshot({ kind: 'thesis', symbol, as_of: `${RUN_AT.slice(0, 10)}T00:00:00Z`, payload: out });
     } catch (e) { console.warn(`  thesis check ${symbol}: ${e.message}`); }
   }
   let cohortMs = 0;                                              // the trial may use at most this much of the job
@@ -239,7 +255,28 @@ async function main() {
     const sectorKey = mb.sectorKeyFor(stock?.industry, stock?.sector, inputs.profile.finnhubIndustry, inputs.profile.fmpIndustry, inputs.profile.fmpSector);
     await ensureSector(sectorKey);
     const args = { asOf: RUN_AT, symbol, ...inputs, stock, filing, earnings, sectorHealth: await sectorHealthFor(symbol, sectorKey), surprises, prev, source, held };
+    const shockOpen = held && (stock?.shock?.active || marketShock);   // the daily engine records shocks even with the switch off
+    if (shockOpen || (PARAMS.switches.shockRules && (stock?.shock?.active || marketShock))) {          // bars for the median price
+      try { const got = await mb.fetchBars(symbol, barKeys); if (got) { args.priceBars = got.bars; if (got.source === 'polygon') await mb.sleep(POLY_SLEEP_MS); } }
+      catch (e) { console.warn(`  shock price history ${symbol}: ${e.message}`); }
+    }
     let result = mb.screen(args);
+    // TRIAL: with the switch off, record what the shock rules WOULD have changed on a real shock.
+    if (shockOpen && !PARAMS.switches.shockRules) {
+      const would = mb.screen({ ...args, switches: { ...PARAMS.switches, shockRules: true } });
+      const view = r => ({ verdict: r.verdict, action: r.action, score: r.score ?? null });
+      const row = { symbol, shock: (stock?.shock?.active ? stock.shock : marketShock).type, now: view(result), would: view(would), medianUsed: !!args.priceBars };
+      shockRows.push(row);
+      try { await evidence.saveSnapshot({ kind: 'shock_trial', symbol, as_of: `${RUN_AT.slice(0, 10)}T00:00:00Z`, payload: row }); }
+      catch (e) { console.warn(`  shock trial ${symbol}: ${e.message}`); }
+    }
+    // "No sales" from the provider is checked against the stored SEC filings before it is believed.
+    if (result.noDataCode === 'PRE_REVENUE' || result.stale) {
+      try {
+        const facts = await factsFor(symbol);
+        if (facts.state === 'OK') { args.salesEvidence = salesEvidence(facts.data, RUN_AT.slice(0, 10)); result = mb.screen(args); }
+      } catch (e) { console.warn(`  sales check ${symbol}: ${e.message}`); }
+    }
     const listFund = args.sectorHealth?.[sectorKey]?.fund;
     if (cohort) cohortRows.push({ symbol, listed: listFund?.medRevYoY ?? null, listCount: listFund?.validRev ?? null, cohort });
     // A passing name with no stored price trend gets it from daily bars (same per-run cap as the timing overlay).
@@ -301,8 +338,15 @@ async function main() {
     .slice(0, WATCHLIST_MAX);
   console.log(`Watchlist: ${queue.length} to screen (cap ${WATCHLIST_MAX}/run)`);
   const updates = {};
+  const heldNow = new Set((portfolio.stocks || []).filter(x => (Number(x.quantity) || 0) > 0).map(x => x.symbol));
   for (const e of queue) {
     const prev = blob.watchlist[e.symbol] || null;
+    const owned = heldNow.has(e.symbol) ? blob.portfolio[e.symbol] : null;
+    if (owned) {                                                  // already screened as a holding: not screened twice
+      blob.watchlist[e.symbol] = owned;
+      updates[e.symbol] = { status: mb.statusOf(owned), screenedAt: owned.asOf, name: owned.name, stale: !!owned.stale };
+      continue;
+    }
     try {
       const filing = parse(await redis.get(`filing_narrative_${e.symbol}`));
       const earnings = parse(await redis.get(`earnings_event_${e.symbol}`));
@@ -341,6 +385,14 @@ async function main() {
           ...[...new Map(thesisRows.map(r => [r.symbol, r])).values()].map(r => `| ${r.symbol} | ${r.state} | ${r.rules.filter(x => x.state === 'BROKEN' || x.state === 'WATCH').map(x => `${x.id}${x.detail ? ` (${x.detail})` : ''}`).join(', ') || '-'} | ${r.rules.filter(x => x.state === 'UNVERIFIED' || x.state === 'INSUFFICIENT_HISTORY').map(x => x.id).join(', ') || '-'} |`), '', ''].join('\n'));
       } catch (e) { console.warn(`  thesis summary not written: ${e.message}`); }
     }
+    if (shockRows.length && process.env.GITHUB_STEP_SUMMARY) {
+      const cell = v => `${v.verdict}, ${v.action}, ${v.score ?? '-'}`;
+      try {
+        fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, ['### Shock rules: what they would have changed (switch is off)', '',
+          '| Stock | Shock | Now | With shock rules | Median price used |', '|---|---|---|---|---|',
+          ...shockRows.map(r => `| ${r.symbol} | ${r.shock} | ${cell(r.now)} | ${cell(r.would)} | ${r.medianUsed ? 'yes' : 'no'} |`), '', ''].join('\n'));
+      } catch (e) { console.warn(`  shock summary not written: ${e.message}`); }
+    }
     blob.runStats = { at: new Date().toISOString(), mode: FORCE ? 'force' : ONLY ? `only:${ONLY}` : WATCHLIST_ONLY ? 'watchlist-only' : 'scheduled',
       portfolioChecked: checked, portfolioNotDue: skippedFresh, watchlistScreened: queue.length, failed: runFailures.length,
       stale: _all.filter(r => r.stale).length, noData: _all.filter(r => r.status === 'NO_DATA').length };
@@ -350,14 +402,17 @@ async function main() {
   await redis.set(mb.KEY, JSON.stringify(blob));
   await redis.set('sector_health', JSON.stringify(sectorCache));
   await redis.set('sector_fundamentals', JSON.stringify(sectorFund));
-  await redis.quit();
-
   // Permanent history in Supabase (only results produced by THIS run; a failure here never fails the screen)
   const fresh_ = [
     ...Object.values(blob.portfolio).map(result => ({ result, source: 'portfolio' })),
-    ...Object.values(blob.watchlist).map(result => ({ result, source: 'watchlist' })),
+    ...Object.values(blob.watchlist).filter(r => r && !heldNow.has(r.symbol)).map(result => ({ result, source: 'watchlist' })),
   ].filter(i => i.result && !i.result.stale && Date.parse(i.result.asOf) >= runStart - 1000);
-  const sv = await store.saveResults(fresh_);
+  // Rows are parked in Redis first; anything Supabase refuses is retried on the next run.
+  const pending = [...(parse(await redis.get('history_pending')) || []), ...fresh_].slice(-HISTORY_PENDING_MAX);
+  await redis.set('history_pending', JSON.stringify(pending));
+  const sv = await store.saveResults(pending);
+  if (!sv.error) await redis.set('history_pending', '[]');
+  await redis.quit();
   console.log(sv.error ? `Supabase history: NOT saved (${sv.error}). Redis is unaffected.` : `Supabase history: ${sv.saved} result(s) saved.`);
 
   {

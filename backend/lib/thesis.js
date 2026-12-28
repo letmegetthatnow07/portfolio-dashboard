@@ -6,6 +6,7 @@
  */
 const RULES = require('../../config/thesis-rules.json');
 const DAY = 86400000;
+const REVENUE_CONCEPTS = new Set(['q:revenue', 'RevenueFromContractWithCustomerExcludingAssessedTax', 'Revenues', 'RevenueFromContractWithCustomerIncludingAssessedTax', 'SalesRevenueNet', 'Revenue']);
 const days = (a, b) => (Date.parse(b) - Date.parse(a)) / DAY;
 
 /** Latest value per period end that was public by asOf, one unit only, newest first. Disputed periods are left out. */
@@ -74,26 +75,87 @@ function shareRule(rows, asOf) {
   return rule('share_count', change > R.maxYearlyIncrease ? 'BROKEN' : 'INTACT', `${(100 * change).toFixed(1)}% in a year`);
 }
 
+/** Each of the latest quarters against the same quarter a year earlier, matched by date. */
+function growthRule(rows, asOf) {
+  const R = RULES.revenueGrowth, list = series(rows, 'q:revenue', asOf);
+  if (!fresh(list, asOf) || !run(list, 0, R.breachQuarters)) return rule('revenue_growth', 'INSUFFICIENT_HISTORY');
+  const growth = [];
+  for (let i = 0; i < R.breachQuarters; i++) {
+    const then = list.find(x => Math.abs(days(x.end, list[i].end) - 365) <= 20);
+    if (!then) return rule('revenue_growth', 'INSUFFICIENT_HISTORY', 'no matching quarter a year earlier');
+    if (!(then.value > 0)) return rule('revenue_growth', 'UNVERIFIED', 'no sales a year earlier, so growth has no meaning yet');
+    growth.push(list[i].value / then.value - 1);
+  }
+  let breaches = 0;
+  while (breaches < growth.length && growth[breaches] < R.floor) breaches++;
+  return rule('revenue_growth', breaches >= R.breachQuarters ? 'BROKEN' : breaches ? 'WATCH' : 'INTACT', `${(100 * growth[0]).toFixed(1)}% on a year earlier`);
+}
+
+/** Do the stored filings show sales? NONE needs filed cash-flow quarters and no sales in any period. */
+function salesEvidence(rows, asOf) {
+  const sold = rows.some(r => REVENUE_CONCEPTS.has(r.concept) && r.state === 'OK' && Number(r.value) > 0 && String(r.public_at).slice(0, 10) <= asOf.slice(0, 10));
+  const quarters = series(rows, 'q:revenue', asOf);
+  if (sold) return { state: quarters.length && quarters[0].value === 0 ? 'ENDED' : 'REPORTED' };
+  return { state: run(series(rows, 'q:ocf', asOf), 0, 2) ? 'NONE' : 'UNKNOWN' };
+}
+
+// US GAAP wording. Phrase rules only; anything that does not clearly fit is UNVERIFIED for a person to read.
+const NEGATED = /\b(no|not any) substantial doubt\b|\bdo(es)? not raise substantial doubt\b/i;
+const NOT_RELIEVED = /\b(not|unable to)\b[^.]{0,60}\b(alleviat|mitigat)/i;
+const PLANNED = /\b(intend|expect|plan|believe|seek|design)\w*\b[^.]{0,80}\b(alleviate|mitigate)\b/i;
+const RELIEVED = /\b(is|are|was|were|has been|have been)\s+(\w+\s+){0,2}(alleviated|mitigated)\b|\b(alleviates|mitigates|alleviated|mitigated) (the |such |this )?substantial doubt\b/i;
+const RAISED = /\b(raise[sd]?|there is|there exists|exists|indicates?)\b[^.]{0,80}\bsubstantial doubt\b|\bsubstantial doubt\b[^.]{0,120}\b(exists|remains)\b/i;
+
+function classifyGoingConcern(sentence) {
+  if (NEGATED.test(sentence)) return 'NO_DOUBT';
+  if (NOT_RELIEVED.test(sentence)) return 'BROKEN';
+  if (PLANNED.test(sentence)) return 'UNVERIFIED';
+  if (RELIEVED.test(sentence)) return 'WATCH';
+  return RAISED.test(sentence) ? 'BROKEN' : 'UNVERIFIED';
+}
+
+const PERIODIC = /^(10-K|10-Q|20-F)(\/A)?$/;
+/**
+ * filing = { status: latest sec_ingest_status payload, snapshots: filing_flags rows [{as_of, payload}] }.
+ * Looks at the newest periodic report and everything filed after it. Finding nothing is not proof (the stored text
+ * reader skips sentences containing if, may, might, could or would), so it is NOT_FOUND, never INTACT.
+ */
+function goingConcernRule(filing, asOf) {
+  const public_ = (filing?.snapshots || []).filter(s => String(s.as_of).slice(0, 10) <= asOf.slice(0, 10))
+    .sort((a, b) => String(b.as_of).localeCompare(String(a.as_of)));
+  const at = public_.findIndex(s => PERIODIC.test(s.payload?.form || ''));
+  if (filing?.status?.state !== 'OK' || at < 0) return rule('going_concern', 'UNVERIFIED', 'filing text is not fully covered');
+  if (days(String(public_[at].as_of).slice(0, 10), asOf.slice(0, 10)) > RULES.maxFactAgeDays) return rule('going_concern', 'UNVERIFIED', 'latest periodic report is old');
+  const evidence = public_.slice(0, at + 1).flatMap(s => (s.payload.flags || []).filter(f => f.rule === 'goingConcern')
+    .map(f => ({ sentence: f.sentence, reading: classifyGoingConcern(f.sentence), accession: s.payload.accession, form: s.payload.form, url: s.payload.url })));
+  const hit = ['BROKEN', 'UNVERIFIED', 'WATCH'].map(k => evidence.find(e => e.reading === k)).find(Boolean);
+  if (hit) return { ...rule('going_concern', hit.reading, `${hit.form} ${hit.accession}`), evidence };
+  // foreign reports use other wording ("material uncertainty") that the stored pattern does not catch
+  if (/^20-F/.test(public_[at].payload.form)) return rule('going_concern', 'UNVERIFIED', 'IFRS wording is not covered');
+  return { ...rule('going_concern', 'NOT_FOUND'), evidence };
+}
+
 function coverRule(rows, asOf) {
   const profit = series(rows, 'q:operatingIncome', asOf), interest = series(rows, 'q:interestExpense', asOf);
   const p = run(profit, 0, 4), i = run(interest, 0, 4);
-  if (!p || !i || p[0].end !== i[0].end || !fresh(profit, asOf) || !(total(i) > 0)) return rule('interest_cover', 'UNVERIFIED', 'interest or operating profit not available');
+  if (!p || !i || p.some((x, k) => x.end !== i[k].end) || !fresh(profit, asOf) || !(total(i) > 0)) return rule('interest_cover', 'UNVERIFIED', 'interest or operating profit not available');
   const cover = total(p) / total(i);
   return rule('interest_cover', cover < RULES.interestCover.minimum ? 'BROKEN' : 'INTACT', `${cover.toFixed(1)}x`);
 }
 
 /** rows = financial_facts for one symbol; screen = that company's screen result. */
-function evaluateThesis(rows, screen, asOf) {
+function evaluateThesis(rows, screen, asOf, filing = null) {
   const reasons = screen?.thesis?.brokenReasons || [];
   const gate = screen?.qualityGate?.state;
   const rules = [
-    grossMarginRule(rows, asOf), cashRule(rows, asOf), shareRule(rows, asOf), coverRule(rows, asOf),
+    growthRule(rows, asOf), grossMarginRule(rows, asOf), cashRule(rows, asOf), shareRule(rows, asOf), coverRule(rows, asOf),
     rule('quality_gate', gate === 'FAIL' ? 'BROKEN' : gate === 'PASS' ? 'INTACT' : 'UNVERIFIED'),
     rule('screen_breaks', !screen?.thesis ? 'UNVERIFIED' : reasons.length ? 'BROKEN' : 'INTACT', reasons.join(', ') || null),   // includes a broken sector
+    goingConcernRule(filing, asOf),
   ];
   const has = s => rules.some(r => r.state === s);
   const state = has('BROKEN') ? 'BROKEN' : has('WATCH') ? 'WATCH' : has('UNVERIFIED') || has('INSUFFICIENT_HISTORY') ? 'UNVERIFIED' : 'INTACT';
   return { state, rules, notChecked: Object.keys(RULES.notYetDefined), rulesVersion: RULES.version, asOf };
 }
 
-module.exports = { evaluateThesis, series };
+module.exports = { evaluateThesis, salesEvidence, classifyGoingConcern, series };

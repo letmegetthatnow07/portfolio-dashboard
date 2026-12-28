@@ -1,12 +1,25 @@
 {
-  "version": 1,
+  "version": 3,
   "note": "Kill criteria from the build plan (Stage 1). Trial: they change no verdict. Nothing here names a company.",
   "maxFactAgeDays": 200,
-  "grossMargin": { "dropPoints": 0.05, "medianQuarters": 8, "breachQuarters": 2 },
-  "shareCount": { "maxYearlyIncrease": 0.05, "splitJump": 0.5 },
-  "interestCover": { "minimum": 3 },
+  "grossMargin": {
+    "dropPoints": 0.05,
+    "medianQuarters": 8,
+    "breachQuarters": 2
+  },
+  "shareCount": {
+    "maxYearlyIncrease": 0.05,
+    "splitJump": 0.5
+  },
+  "interestCover": {
+    "minimum": 3
+  },
   "notYetDefined": {
-    "revenue_floor": "The plan says 'below the type's floor' but sets no floor. Needs your numbers.",
-    "going_concern": "Stored filing text is not yet read by this rule."
+    "ifrs_going_concern": "Stored text pattern covers US wording only (a Stage 3 file)."
+  },
+  "revenueGrowth": {
+    "floor": 0.08,
+    "breachQuarters": 2,
+    "note": "Year on year, per reported quarter. Separate from the screen's 10% multibagger hurdle (REV_FLOOR_MB) and its forward EPS minimum."
   }
 }

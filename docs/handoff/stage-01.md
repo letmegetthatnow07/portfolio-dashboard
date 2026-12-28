@@ -40,3 +40,27 @@ Sector metric and 4 peers, persistence on new data only, ADR conversion, bear-ca
 - Not defined: a revenue-growth floor per business type. Not wired: going concern / non-reliance text.
 - Owner's decision: the two fixed comparison lists stay.
 - Shared files: docs/formulas/registry.json and registry.md (MB-THESIS, approved).
+
+## Part 7
+- Thesis rules v2: revenue under 8% year on year, one quarter WATCH, two BROKEN (review only). Separate from REV_FLOOR_MB (10%). Interest cover needs all four periods to match. Still a trial.
+- Fixed: a pre-revenue company went stale because its own earlier result was taken as proof of past sales. Stored SEC facts now confirm or contradict "no sales".
+- A held stock on the watchlist is screened once; the holding's result is used.
+- Exit from trial: stored facts reconciled against a sample of filings.
+- Shared files: docs/formulas/registry.json and .md (MB-THESIS v2, new MB-SALES).
+
+## Part 8
+- Fixed: the thesis trial reused the name `store`, so every screen run failed when saving history. tests/screener-run.test.js now runs the whole screener.
+- Fixed: an unscored earlier result no longer counts as proof of past sales.
+- Shock (switch OFF): while open, price ratios use the 20-session median price; a market-wide shock carries the sector price reading.
+
+## Part 9
+- Thesis rules v3: going concern from stored filing_flags (newest periodic report onward), with sentence and filing link. Trial.
+- For Stage 3: sec-config/text-rules need IFRS wording ("material uncertainty", "significant doubt"), and the if/may/could/would filter drops real disclosures, so "nothing found" is not proof.
+- Shock (switch OFF): market value uses the median price; a market-wide shock reaches watchlist and dashboard checks via sector_health._marketShock and freezes the sector price reading.
+- History: unsaved rows kept in Redis history_pending and retried; holdings are not also recorded as watchlist events.
+- Shared files: registry.json and .md (MB-THESIS v3, new MB-GOINGCONCERN).
+
+## Part 10
+- Non-USD reporters: forward P/E is no longer derived from a USD price and local-currency EPS. FX conversion and ADR ratios are still not built (no verified source), so buying stays blocked.
+- Shock trial: with the switch off, each run shows what the rules would have changed for holdings with a recorded shock (analytics_snapshots kind 'shock_trial').
+- For Stage 2: the 52WeekShareChange field in daily-update.js is still unconfirmed against a real response.

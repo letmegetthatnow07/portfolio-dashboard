@@ -31,8 +31,10 @@
  *          silently discarded (LLY, MELI, GEV, ...). Now uses a quote-aware parser.
  *   FIX-I: Stock splits (e.g. CRWD 772 -> 194 on 2026-07-02) produced a single ~-75% "return" that
  *          dominated the Pearson for that ticker. Daily moves larger than SPLIT_GUARD_ABS are now
- *          treated as split/data errors and that observation is skipped (logged). Set to Infinity
- *          to disable.
+ *          treated as split/data errors and that observation is skipped (logged).
+ *
+ * The maths and every threshold now live in lib/analytics/correlation.js and lib/analytics/config.json.
+ * The saved object has the same keys as before. Logs show counts only (public repository).
  */
 
 const fs   = require('fs');
@@ -54,10 +56,11 @@ const supabase = createSupabaseClient(
   { realtime: { transport: _ws } }
 );
 
-// FIX-I: any single-day move larger than this is treated as a split / bad print, not a return.
 const { PARAMS } = require('../lib/shared/params');
-const { looksLikeSplit } = require('../lib/shared/returns');   // split-aware guard shared with the rest of the system
-const SPLIT_GUARD_ABS = PARAMS.splitGuard.minAbsMove;
+const { matrixOf, regimeStats, insightsOf } = require('../lib/analytics/correlation');
+const ANALYTICS = require('../lib/analytics/config.json');
+const { createStore } = require('../lib/evidence-store');
+const SETTINGS = ANALYTICS.correlation;
 
 // ── Normalise any date string to ISO YYYY-MM-DD ──────────────────────────────
 // Handles: "2/18/2025", "02/18/2025", "2025-02-18"
@@ -92,32 +95,6 @@ function parseCsvLine(line) {
   }
   out.push(cur);
   return out;
-}
-
-// ── Returns-based Pearson correlation ────────────────────────────────────────
-// n < 15:  Absolute minimum — too few points for any meaningful number. Return null.
-// n 15-29: Low-confidence zone. r is returned but flagged lowConfidence:true.
-// n >= 30: Full confidence.
-// Do not lower the full-confidence threshold below 30.
-//
-// Returns: { r, n, lowConfidence }
-function calculatePearson(x, y) {
-  const n = x.length;
-  if (n !== y.length || n < 15) return { r: null, n, lowConfidence: true };
-  const r = _pearson(x, y, n);
-  return { r, n, lowConfidence: n < 30 };
-}
-
-function _pearson(x, y, n) {
-  const mean = arr => arr.reduce((a, b) => a + b, 0) / arr.length;
-  const mx = mean(x), my = mean(y);
-  let num = 0, dx2 = 0, dy2 = 0;
-  for (let i = 0; i < n; i++) {
-    const ex = x[i] - mx, ey = y[i] - my;
-    num += ex * ey; dx2 += ex * ex; dy2 += ey * ey;
-  }
-  const denom = Math.sqrt(dx2 * dy2);
-  return denom === 0 ? null : num / denom;
 }
 
 // FIX-G: read EVERY daily_metrics row for the given symbols since sinceISO.
@@ -172,7 +149,7 @@ async function runCorrelationEngine() {
       portfolioSymbols = new Set(
         (portfolioData.stocks || []).map(s => s.symbol.toUpperCase())
       );
-      console.log(`✓ Portfolio filter: ${[...portfolioSymbols].join(', ')}`);
+      console.log(`✓ Portfolio filter: ${portfolioSymbols.size} holdings`);
     }
   } catch (e) {
     console.warn(`⚠ Portfolio filter unavailable (${e.message}) — using all tickers from price data`);
@@ -205,7 +182,7 @@ async function runCorrelationEngine() {
   // STEP 2: Supabase live data (overwrites CSV on same date — more authoritative)
   // FIX-G: paginated + filtered. ~400 calendar days comfortably covers 250 trading days.
   const sinceDate = new Date();
-  sinceDate.setDate(sinceDate.getDate() - 400);
+  sinceDate.setDate(sinceDate.getDate() - SETTINGS.liveLookbackDays);
   const sinceISO = sinceDate.toISOString().split('T')[0];
 
   const liveData = await fetchAllDailyPrices(
@@ -237,93 +214,31 @@ async function runCorrelationEngine() {
     for (const ticker of Object.keys(priceData)) {
       if (!portfolioSymbols.has(ticker.toUpperCase())) {
         delete priceData[ticker];
-        console.log(`  ↳ Removed ${ticker} (not in current portfolio)`);
       }
     }
   }
 
-  // STEP 4: Rolling 250-day window
-  const sortedDates = Array.from(allDates).sort().slice(-250);
+  // STEP 4: Rolling window
+  const sortedDates = Array.from(allDates).sort().slice(-SETTINGS.windowSessions);
   const tickers     = Object.keys(priceData).sort();
 
   console.log(`✓ Window: ${sortedDates[0]} → ${sortedDates[sortedDates.length - 1]} (${sortedDates.length} days)`);
-  console.log(`✓ Tickers: ${tickers.join(', ')}`);
+  console.log(`✓ Tickers: ${tickers.length}`);
 
   // Freshness report — makes a stale feed obvious in the Actions log.
   const todayISO = new Date().toISOString().split('T')[0];
-  for (const t of tickers) {
-    const dts = Object.keys(priceData[t]).sort();
-    const last = dts[dts.length - 1];
-    const ageDays = Math.round((new Date(todayISO) - new Date(last)) / 86_400_000);
-    console.log(`  ${t.padEnd(6)} ${dts.length} prices · last ${last}${ageDays > 5 ? `  ⚠ STALE (${ageDays}d old)` : ''}`);
-  }
-  console.log('');
+  const stale = tickers.filter(t => (new Date(todayISO) - new Date(Object.keys(priceData[t]).sort().pop())) / 86_400_000 > ANALYTICS.staleCloseDays);
+  if (stale.length) console.log(`  ⚠ ${stale.length} holding(s) have no price for over ${ANALYTICS.staleCloseDays} days`);
 
-  // STEP 5: Returns-based correlation matrix
-  // FIX-D: skip return observations where the price gap spans >3 calendar days.
-  // FIX-I: skip observations where either stock moved more than SPLIT_GUARD_ABS in a day.
+  // STEP 5: Returns-based correlation matrix. Session dates come from the stored benchmark prices when there are any.
   console.log('Calculating returns matrix...');
-  const matrix         = {};
-  const lowConfidence  = {};  // { t1: { t2: true } } — pairs with 15-29 shared returns
-  const dataPoints     = {};  // { t1: { t2: n } }    — actual return count per pair
-  const splitSkips     = {};  // { ticker: count }
-
-  const MAX_GAP_DAYS = 3; // calendar days — covers Fri→Mon weekends
-
-  for (let i = 0; i < tickers.length; i++) {
-    matrix[tickers[i]] = {};
-    for (let j = 0; j < tickers.length; j++) {
-      const t1 = tickers[i], t2 = tickers[j];
-      if (t1 === t2) { matrix[t1][t2] = 1.0; continue; }
-
-      // Shared dates where both stocks have a price
-      const shared = sortedDates.filter(
-        d => priceData[t1][d] !== undefined && priceData[t2][d] !== undefined
-      );
-
-      const r1 = [], r2 = [];
-      for (let k = 1; k < shared.length; k++) {
-        const td = shared[k], pd = shared[k - 1];
-
-        // FIX-D: Skip multi-day gaps (halts, new listings, data holes)
-        const gapDays = (new Date(td) - new Date(pd)) / 86_400_000;
-        if (gapDays > MAX_GAP_DAYS) continue;
-
-        const p1t = priceData[t1][td], p1p = priceData[t1][pd];
-        const p2t = priceData[t2][td], p2p = priceData[t2][pd];
-        if (p1p > 0 && p2p > 0) {
-          const ret1 = (p1t - p1p) / p1p;
-          const ret2 = (p2t - p2p) / p2p;
-
-          // FIX-I: split / bad-print guard
-          if (looksLikeSplit(ret1)) { splitSkips[t1] = (splitSkips[t1] || 0) + 1; continue; }
-          if (looksLikeSplit(ret2)) { splitSkips[t2] = (splitSkips[t2] || 0) + 1; continue; }
-
-          r1.push(ret1);
-          r2.push(ret2);
-        }
-      }
-
-      const { r, n: returnCount, lowConfidence: isLowConf } = calculatePearson(r1, r2);
-      matrix[t1][t2] = r !== null ? parseFloat(r.toFixed(3)) : null;
-
-      // FIX-A: populate lowConfidence metadata for dashboard shading
-      if (r !== null && isLowConf) {
-        if (!lowConfidence[t1]) lowConfidence[t1] = {};
-        lowConfidence[t1][t2] = true;
-      }
-
-      // FIX-B / FIX-C: actual return observations per pair
-      if (i < j) {
-        if (!dataPoints[t1]) dataPoints[t1] = {};
-        dataPoints[t1][t2] = returnCount;
-      }
-    }
-  }
+  const stored = await createStore().query('price_history', { eq: { symbol: ANALYTICS.benchmarks[0] }, orderBy: ['symbol', 'date', 'source'] });
+  const calendar = [...new Set((stored.data || []).map(b => b.date))].sort();
+  if (!calendar.length) console.log('  ↳ no stored session calendar yet: gaps are judged by calendar days');
+  const { matrix, lowConfidence, dataPoints, splitSkips } = matrixOf(priceData, tickers, sortedDates, calendar);
   console.log('✓ Matrix complete');
-  for (const [t, c] of Object.entries(splitSkips)) {
-    console.log(`  ↳ ${t}: ignored daily moves > ${(SPLIT_GUARD_ABS * 100).toFixed(0)}% (likely split/bad print) — counted across all pairs: ${c}`);
-  }
+  const skipped = Object.values(splitSkips).reduce((a, b) => a + b, 0);
+  if (skipped) console.log(`  ↳ ${skipped} split-shaped daily moves ignored (counted across all pairs)`);
 
   // STEP 6: Multi-window regime stats — 21d AND 63d per symbol
   //
@@ -334,268 +249,38 @@ async function runCorrelationEngine() {
   const now = new Date();
 
   const cutoff21d = new Date(now);
-  cutoff21d.setDate(cutoff21d.getDate() - 30);  // ~21 trading days in calendar
+  cutoff21d.setDate(cutoff21d.getDate() - SETTINGS.shortWindowDays);  // ~21 trading days in calendar
 
   const cutoff63d = new Date(now);
-  cutoff63d.setDate(cutoff63d.getDate() - 90);  // ~63 trading days in calendar
+  cutoff63d.setDate(cutoff63d.getDate() - SETTINGS.longWindowDays);   // ~63 trading days in calendar
 
   const querySymbols = tickers.length > 0 ? tickers
     : portfolioSymbols ? [...portfolioSymbols] : [];
 
-  let regimeFlagsQuery = supabase
-    .from('regime_flags')
-    .select('symbol, date, excess_return_pct, quality_score, action, regime_status, w2_confirmed, w3_confirmed, w4_confirmed')
-    .gte('date', cutoff63d.toISOString().split('T')[0])
-    .order('date', { ascending: false });
-
-  // Only apply symbol filter when we have a non-empty list.
-  // Empty .in() returns 0 rows on most PostgREST versions — avoid.
-  if (querySymbols.length > 0) {
-    regimeFlagsQuery = regimeFlagsQuery.in('symbol', querySymbols);
-  } else {
-    console.warn('⚠ No portfolio symbols available — fetching all regime_flags (unfiltered)');
+  if (!querySymbols.length) console.warn('⚠ No portfolio symbols available — fetching all regime_flags (unfiltered)');
+  const regimeRows = [];
+  for (let from = 0, PAGE = 1000; ; from += PAGE) {                    // the API returns at most 1000 rows a request
+    let q = supabase
+      .from('regime_flags')
+      .select('symbol, date, beta_63d, excess_return_pct, quality_score, action, regime_status, w2_confirmed, w3_confirmed, w4_confirmed')
+      .gte('date', cutoff63d.toISOString().split('T')[0])
+      .order('date', { ascending: false })
+      .order('symbol', { ascending: true })
+      .range(from, from + PAGE - 1);
+    // Only apply symbol filter when we have a non-empty list: an empty .in() returns 0 rows.
+    if (querySymbols.length) q = q.in('symbol', querySymbols);
+    const { data, error } = await q;
+    if (error) { console.warn(`⚠ Regime flags warning: ${error.message}`); regimeRows.length = 0; break; }
+    regimeRows.push(...(data || []));
+    if (!data || data.length < PAGE) break;
   }
 
-  const { data: regimeRows, error: regimeError } = await regimeFlagsQuery;
-  if (regimeError) console.warn(`⚠ Regime flags warning: ${regimeError.message}`);
-
-  const cutoff21dISO = cutoff21d.toISOString().split('T')[0];
-
-  const accum = {};
-  (regimeRows || []).forEach(row => {
-    const sym = row.symbol;
-    if (!accum[sym]) {
-      accum[sym] = {
-        excess21Sum: 0, quality21Sum: 0, count21: 0,
-        excess63Sum: 0, quality63Sum: 0, count63: 0,
-        w2Hits: 0, w3Hits: 0, w4Hits: 0, totalRows: 0,
-        latest_action: row.action,
-        latest_regime: row.regime_status,
-      };
-    }
-
-    const a   = accum[sym];
-    const exc = parseFloat(row.excess_return_pct || 0);
-    const ql  = parseFloat(row.quality_score     || 0);
-
-    a.excess63Sum += exc;
-    a.quality63Sum += ql;
-    a.count63++;
-
-    if (row.date >= cutoff21dISO) {
-      a.excess21Sum += exc;
-      a.quality21Sum += ql;
-      a.count21++;
-    }
-
-    if (row.w2_confirmed) a.w2Hits++;
-    if (row.w3_confirmed) a.w3Hits++;
-    if (row.w4_confirmed) a.w4Hits++;
-    a.totalRows++;
-  });
-
-  const statsMap = {};
-  Object.entries(accum).forEach(([sym, a]) => {
-    const alpha21 = a.count21 > 0 ? a.excess21Sum / a.count21 : null;
-    const alpha63 = a.count63 > 0 ? a.excess63Sum / a.count63 : null;
-    const qual21  = a.count21 > 0 ? a.quality21Sum / a.count21 : null;
-    const qual63  = a.count63 > 0 ? a.quality63Sum / a.count63 : null;
-
-    const w2Pct = a.totalRows > 0 ? a.w2Hits / a.totalRows : 0;
-    const w3Pct = a.totalRows > 0 ? a.w3Hits / a.totalRows : 0;
-    const w4Pct = a.totalRows > 0 ? a.w4Hits / a.totalRows : 0;
-
-    let cascadeHealth = 'HEALTHY';
-    if (w4Pct > 0.10)      cascadeHealth = 'CRITICAL';
-    else if (w3Pct > 0.25) cascadeHealth = 'DECAYING';
-    else if (w2Pct > 0.40) cascadeHealth = 'WEAKENING';
-
-    statsMap[sym] = {
-      alpha21,
-      alpha63,
-      qual21,
-      qual63,
-      cascadeHealth,
-      w2Pct, w3Pct, w4Pct,
-      dataRows:      a.count63,
-      action:        a.latest_action || 'HOLD',
-      regime_status: a.latest_regime || 'NORMAL',
-    };
-  });
-
+  const statsMap = regimeStats(regimeRows, cutoff21d.toISOString().split('T')[0]);
   console.log(`✓ Regime stats: 21d + 63d windows for ${Object.keys(statsMap).length} symbols`);
 
-  // STEP 7: Capital optimisation insights — conviction-gated
-  //
-  // Conviction gates (ALL must pass for a RECOMMEND to fire):
-  //   G1. Correlation confirmed:    Returns-based Pearson >= 0.65 over 250d
-  //   G2. Both tickers have data:   >= 21 days of Supabase history each
-  //   G3. Winner not in decay:      cascadeHealth != DECAYING / CRITICAL
-  //   G4. Winner regime is safe:    not IDIOSYNCRATIC_DECAY
-  //   G5. Alpha edge is material:   winner leads by > 2% on 21d alpha
-  //   G6. 63d confirms 21d:         winner also leads on 63d alpha AND edge > 1%
-  //   G7. Quality confirms:         winner's qual63 >= loser's qual63 by > 0.5 pts
-  //
-  // Verdict tiers:
-  //   RECOMMEND   — winnerScore >= 4: clear multi-gate evidence for one ticker
-  //   WEAK_SIGNAL — winnerScore  < 4: winner identified but evidence is thin
-  //   MONITOR     — tied, blocked, or insufficient data: no recommendation yet
-
-  const THRESHOLD      = PARAMS.correlation.flag;
-  const MIN_ALPHA_EDGE = 2.0;   // % — minimum meaningful alpha difference (G5)
-  const MIN_DATA_ROWS  = 21;    // days of Supabase history required (G2)
-  const insights = [];
-
-  const BLOCKED_ACTIONS = new Set(['SELL', 'TRIM_25', 'REDUCE', 'IDIOSYNCRATIC_DECAY']);   // never suggest rotating INTO these
-  const BLOCKED_REGIMES = new Set(['IDIOSYNCRATIC_DECAY']);
-  const BLOCKED_CASCADE = new Set(['DECAYING', 'CRITICAL']);
-
-  for (let i = 0; i < tickers.length; i++) {
-    for (let j = i + 1; j < tickers.length; j++) {
-      const t1 = tickers[i], t2 = tickers[j];
-      const corr = matrix[t1][t2];
-
-      // G1
-      if (corr === null || corr < THRESHOLD) continue;
-
-      const s1 = statsMap[t1];
-      const s2 = statsMap[t2];
-
-      const t1HasData = s1 && s1.dataRows >= MIN_DATA_ROWS;
-      const t2HasData = s2 && s2.dataRows >= MIN_DATA_ROWS;
-
-      const basePayload = {
-        pair:        [t1, t2],
-        correlation: corr,
-        corrTier:    corr >= PARAMS.correlation.extreme ? 'extreme' : corr >= PARAMS.correlation.high ? 'high' : 'moderate',
-        t1Stats:     s1 || null,
-        t2Stats:     s2 || null,
-      };
-
-      if (!t1HasData || !t2HasData) {
-        insights.push({
-          ...basePayload,
-          verdict:       'MONITOR',
-          verdictReason: 'Insufficient Supabase history (<21 days) to make a data-driven recommendation.',
-          winner: null, loser: null,
-        });
-        continue;
-      }
-
-      const evaluate = (sym, s, oSym, oS) => {
-        const reasons = [];
-        let score = 0;
-
-        // G5: Alpha edge on 21d window
-        const alphaEdge21 = (s.alpha21 ?? 0) - (oS.alpha21 ?? 0);
-        if (alphaEdge21 > MIN_ALPHA_EDGE) {
-          score += 3;
-          reasons.push(`+${alphaEdge21.toFixed(1)}% alpha edge (21d)`);
-        } else if (alphaEdge21 > 0) {
-          score += 1;
-        }
-
-        // G6: 63d confirms 21d — both edge must be material (>1%) for full credit
-        const alphaEdge63 = (s.alpha63 ?? 0) - (oS.alpha63 ?? 0);
-        if (alphaEdge63 > MIN_ALPHA_EDGE / 2 && alphaEdge21 > MIN_ALPHA_EDGE) {
-          score += 2;
-          reasons.push(`confirmed over 63d (+${alphaEdge63.toFixed(1)}%)`);
-        } else if (alphaEdge63 > 0 && alphaEdge21 > 0) {
-          score += 1;
-          reasons.push(`weak 63d confirmation (+${alphaEdge63.toFixed(1)}%)`);
-        }
-
-        // G7: Quality score higher over 63d (bonus, not a hard veto)
-        const qualEdge = (s.qual63 ?? 0) - (oS.qual63 ?? 0);
-        if (qualEdge > 0.5) {
-          score += 2;
-          reasons.push(`higher quality score (${(s.qual63 ?? 0).toFixed(1)} vs ${(oS.qual63 ?? 0).toFixed(1)})`);
-        }
-
-        // Cascade health bonus
-        if (s.cascadeHealth === 'HEALTHY') { score += 1; }
-
-        // Hard blockers — disqualify regardless of score (G3, G4)
-        const blocked =
-          BLOCKED_ACTIONS.has(s.action) ||
-          BLOCKED_REGIMES.has(s.regime_status) ||
-          BLOCKED_CASCADE.has(s.cascadeHealth);
-
-        return { score, reasons, blocked };
-      };
-
-      const e1 = evaluate(t1, s1, t2, s2);
-      const e2 = evaluate(t2, s2, t1, s1);
-
-      if (e1.blocked && e2.blocked) {
-        insights.push({
-          ...basePayload,
-          verdict:       'MONITOR',
-          verdictReason: `Both ${t1} and ${t2} are in a decay or sell regime. Hold both until conditions improve.`,
-          winner: null, loser: null,
-        });
-        continue;
-      }
-
-      let winner, loser, wStat, lStat, winnerReasons, winnerScore;
-
-      if (!e1.blocked && e2.blocked) {
-        winner = t1; loser = t2; wStat = s1; lStat = s2;
-        winnerReasons = [`${t2} is in ${s2.cascadeHealth} cascade / ${s2.action} action`];
-        winnerScore = e1.score;
-      } else if (e1.blocked && !e2.blocked) {
-        winner = t2; loser = t1; wStat = s2; lStat = s1;
-        winnerReasons = [`${t1} is in ${s1.cascadeHealth} cascade / ${s1.action} action`];
-        winnerScore = e2.score;
-      } else if (e1.score > e2.score) {
-        winner = t1; loser = t2; wStat = s1; lStat = s2;
-        winnerReasons = e1.reasons;
-        winnerScore = e1.score;
-      } else if (e2.score > e1.score) {
-        winner = t2; loser = t1; wStat = s2; lStat = s1;
-        winnerReasons = e2.reasons;
-        winnerScore = e2.score;
-      } else {
-        insights.push({
-          ...basePayload,
-          verdict:       'MONITOR',
-          verdictReason: `Insufficient evidence to prefer either ticker. Both show similar multi-window alpha and quality. Watch for divergence.`,
-          winner: null, loser: null,
-        });
-        continue;
-      }
-
-      // FIX-F: WEAK_SIGNAL fires when winner identified but evidence is thin (score < 4)
-      const verdict = winnerScore >= 4 ? 'RECOMMEND' : 'WEAK_SIGNAL';
-
-      insights.push({
-        ...basePayload,
-        verdict,
-        winner,
-        loser,
-        winnerAlpha21:   wStat.alpha21,
-        winnerAlpha63:   wStat.alpha63,
-        winnerQual63:    wStat.qual63,
-        winnerCascade:   wStat.cascadeHealth,
-        winnerAction:    wStat.action,
-        winnerRegime:    wStat.regime_status,
-        loserAlpha21:    lStat.alpha21,
-        loserAlpha63:    lStat.alpha63,
-        loserQual63:     lStat.qual63,
-        loserCascade:    lStat.cascadeHealth,
-        loserAction:     lStat.action,
-        loserRegime:     lStat.regime_status,
-        winnerReasons,
-        winnerScore,
-      });
-    }
-  }
-
-  insights.sort((a, b) => {
-    const tier = { RECOMMEND: 0, WEAK_SIGNAL: 1, MONITOR: 2 };
-    const tDiff = (tier[a.verdict] ?? 2) - (tier[b.verdict] ?? 2);
-    return tDiff !== 0 ? tDiff : b.correlation - a.correlation;
-  });
+  // STEP 7: Pair comparisons (rules in lib/analytics/correlation.js)
+  const THRESHOLD = PARAMS.correlation.flag;
+  const insights  = insightsOf(tickers, matrix, statsMap);
 
   const recommends  = insights.filter(i => i.verdict === 'RECOMMEND').length;
   const weakSignals = insights.filter(i => i.verdict === 'WEAK_SIGNAL').length;

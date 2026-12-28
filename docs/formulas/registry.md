@@ -82,4 +82,6 @@ Fixtures record what the code does today. They catch change; they do not prove a
 Formulas written inline in the scripts, ingested fields and analytics. See docs/handoff/stage-00.md.
 | MB-COVERAGE v1 | Layer 2 score with missing weight kept (proven and highest possible) | lib/multibagger.scoreWithCoverage | Stage 1 | weight stays in the denominator |
 | MB-BREAK v1 | Sector break confirmed by three distinct readings | lib/multibagger.confirmedBreak | Stage 1 | false |
-| MB-THESIS v1 | Kill criteria from stored SEC facts (trial) | lib/thesis.evaluateThesis | Stage 1 | UNVERIFIED |
+| MB-THESIS v3 | Kill criteria from stored SEC facts (trial) | lib/thesis.evaluateThesis | Stage 1 | UNVERIFIED |
+| MB-SALES v1 | Whether stored filings show sales | lib/thesis.salesEvidence | Stage 1 | UNKNOWN |
+| MB-GOINGCONCERN v1 | Reads a stored going-concern sentence | lib/thesis.classifyGoingConcern | Stage 1 | UNVERIFIED |
