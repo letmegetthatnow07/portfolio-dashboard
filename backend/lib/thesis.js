@@ -62,7 +62,11 @@ function cashRule(rows, asOf) {
   for (const q of ocf) { if (!spend.has(q.end)) break; free.push({ end: q.end, value: q.value - spend.get(q.end) }); }
   const now = total(run(free, 0, 4)), before = total(run(free, 4, 4));
   if (!fresh(free, asOf) || now == null || before == null || !run(free, 0, 8)) return rule('free_cash_turned_negative', 'INSUFFICIENT_HISTORY');
-  return rule('free_cash_turned_negative', before > 0 && now < 0 ? 'BROKEN' : 'INTACT', now < 0 ? 'free cash flow is negative' : null);
+  const sales = new Map(series(rows, 'q:revenue', asOf).map(q => [q.end, q.value]));
+  const margin = (from, sum) => { const s = total(run(free, from, 4)?.map(q => ({ value: sales.get(q.end) ?? NaN })) ?? null); return s > 0 ? `${(100 * sum / s).toFixed(1)}%` : null; };
+  const m0 = margin(0, now), m1 = margin(4, before);
+  const note = [m0 && m1 ? `free cash margin ${m0} (year earlier ${m1})` : null, now < 0 && before <= 0 ? 'negative in both years' : now < 0 ? 'negative' : now < before ? 'lower than a year earlier' : null].filter(Boolean).join(', ');
+  return rule('free_cash_turned_negative', before > 0 && now < 0 ? 'BROKEN' : 'INTACT', note || null);
 }
 
 function shareRule(rows, asOf) {
@@ -129,7 +133,7 @@ function classifyGoingConcern(sentence) {
 
 const PERIODIC = /^(10-K|10-Q|20-F|40-F)(\/A)?$/;
 /**
- * filing = { status: latest sec_ingest_status payload, snapshots: filing_flags rows [{as_of, payload}] }.
+ * filing = { statuses: sec_ingest_status rows, snapshots: filing_flags rows } each [{as_of, payload}].
  * Looks at the newest periodic report and everything filed after it. Finding nothing is not proof (the stored text
  * reader skips sentences containing if, may, might, could or would), so it is NOT_FOUND, never INTACT.
  */
@@ -137,7 +141,8 @@ function goingConcernRule(filing, asOf) {
   const public_ = (filing?.snapshots || []).filter(s => String(s.as_of).slice(0, 10) <= asOf.slice(0, 10))
     .sort((a, b) => String(b.as_of).localeCompare(String(a.as_of)));
   const at = public_.findIndex(s => PERIODIC.test(s.payload?.form || ''));
-  if (filing?.status?.state !== 'OK' || at < 0) return rule('going_concern', 'UNVERIFIED', 'filing text is not fully covered');
+  const known = (filing?.statuses || []).filter(x => String(x.as_of).slice(0, 10) <= asOf.slice(0, 10)).sort((a, b) => String(b.as_of).localeCompare(String(a.as_of)))[0];
+  if (known?.payload?.state !== 'OK' || at < 0) return rule('going_concern', 'UNVERIFIED', 'filing text is not fully covered');
   if (days(String(public_[at].as_of).slice(0, 10), asOf.slice(0, 10)) > RULES.maxFactAgeDays) return rule('going_concern', 'UNVERIFIED', 'latest periodic report is old');
   const evidence = public_.slice(0, at + 1).flatMap(s => (s.payload.flags || []).filter(f => f.rule === 'goingConcern')
     .map(f => ({ sentence: f.sentence, reading: classifyGoingConcern(f.sentence), accession: s.payload.accession, form: s.payload.form, url: s.payload.url })));
@@ -145,7 +150,23 @@ function goingConcernRule(filing, asOf) {
   if (hit) return { ...rule('going_concern', hit.reading, `${hit.form} ${hit.accession}`), evidence };
   // 40-F and 6-K reports often put the financial statements in attachments, which are not opened: silence proves nothing
   if (public_.slice(0, at + 1).some(s => /^(40-F|6-K)/.test(s.payload?.form || ''))) return rule('going_concern', 'UNVERIFIED', 'financial statements may be in attachments that are not read');
-  return { ...rule('going_concern', 'NOT_FOUND'), evidence };
+  return { ...rule('going_concern', 'NOT_FOUND', 'no warning in the text read; not proof of financial health'), evidence };
+}
+
+/**
+ * NET_CASH only when proven on one balance sheet: cash and short-term investments cover both debt figures, or cover all
+ * current liabilities (which contain any current debt) plus long-term debt. Missing debt is never read as zero.
+ */
+function netPosition(rows, asOf) {
+  const at = name => series(rows, `b:${name}`, asOf)[0] || null;
+  const cash = at('cash');
+  if (!cash || days(cash.end, asOf.slice(0, 10)) > RULES.maxFactAgeDays) return 'UNKNOWN';
+  const same = name => { const x = at(name); return x && x.end === cash.end ? x.value : null; };
+  const liquid = cash.value + (same('shortInvestments') ?? 0);
+  const soon = same('debtCurrent'), long = same('debtNoncurrent'), current = same('liabilitiesCurrent');
+  if ((soon ?? 0) + (long ?? 0) > liquid) return 'NET_DEBT';
+  if (long != null && (soon != null || (current != null && current + long <= liquid))) return 'NET_CASH';
+  return 'UNKNOWN';
 }
 
 function coverRule(rows, asOf) {
@@ -153,7 +174,12 @@ function coverRule(rows, asOf) {
   const p = run(profit, 0, 4), i = run(interest, 0, 4);
   if (!p || !i || p.some((x, k) => x.end !== i[k].end) || !fresh(profit, asOf) || !(total(i) > 0)) return rule('interest_cover', 'UNVERIFIED', 'interest or operating profit not available');
   const cover = total(p) / total(i);
-  return rule('interest_cover', cover < RULES.interestCover.minimum ? 'BROKEN' : 'INTACT', `${cover.toFixed(1)}x`);
+  if (cover >= RULES.interestCover.minimum) return rule('interest_cover', 'INTACT', `${cover.toFixed(1)}x`);
+  const weak = `${cover.toFixed(1)}x${total(p) < 0 ? ', operating loss' : ''}`;
+  const position = netPosition(rows, asOf);
+  if (position === 'NET_CASH') return rule('interest_cover', 'WATCH', `${weak}; cash exceeds all debt`);
+  if (position === 'NET_DEBT') return rule('interest_cover', 'BROKEN', `${weak}; debt exceeds cash`);
+  return rule('interest_cover', 'UNVERIFIED', `${weak}; net cash or debt cannot be established`);
 }
 
 /** rows = financial_facts for one symbol; screen = that company's screen result. */

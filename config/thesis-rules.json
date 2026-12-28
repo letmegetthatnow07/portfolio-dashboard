@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "note": "Kill criteria from the build plan (Stage 1). Trial: they change no verdict. Nothing here names a company.",
   "maxFactAgeDays": 200,
   "grossMargin": {

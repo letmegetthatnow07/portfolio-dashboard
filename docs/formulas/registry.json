@@ -1634,7 +1634,7 @@
   },
   {
    "id": "L2-GATE",
-   "version": 1,
+   "version": 2,
    "name": "qualityGate",
    "statement": "Layer 1 quality needed to enter or stay",
    "inputs": "quality record, exit mode",
@@ -1686,6 +1686,27 @@
       "state": "UNVERIFIED",
       "need": 6,
       "reason": "Not in the portfolio yet, so the quality engine has not scored it. It is scored after the close once added."
+     }
+    },
+    {
+     "id": "L2-GATE-F-incomplete",
+     "args": [
+      {
+       "score_fund": 4,
+       "score_gate": {
+        "reasons": [
+         "missing fcf_margin"
+        ]
+       }
+      },
+      true
+     ],
+     "expected": {
+      "state": "UNVERIFIED",
+      "q": 4,
+      "need": 5,
+      "incomplete": true,
+      "reason": "Quality score 4.00 is under 5.00, but it was built without fcf_margin, so it cannot be called a fail."
      }
     }
    ]
@@ -2217,7 +2238,7 @@
   },
   {
    "id": "MB-THESIS",
-   "version": 3,
+   "version": 4,
    "name": "evaluateThesis",
    "statement": "Kill criteria from stored SEC facts and the screen result (trial)",
    "inputs": "financial_facts rows, screen result, asOf, filing flags and ingest status; thresholds in config/thesis-rules.json",
@@ -2288,7 +2309,7 @@
       "notChecked": [
        "ifrs_going_concern"
       ],
-      "rulesVersion": 3,
+      "rulesVersion": 4,
       "asOf": "2026-12-27"
      }
     }

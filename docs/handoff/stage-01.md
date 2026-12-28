@@ -76,3 +76,10 @@ Sector metric and 4 peers, persistence on new data only, ADR conversion, bear-ca
 - Quality gate message shows two decimals (4.99 was printed as "5.0 is below 5.0").
 - For Stage 3: capex list lacks PaymentsToAcquireOtherPropertyPlantAndEquipment (LLY: free cash could not be checked). Use it only when the usual fields are absent.
 - Waiting for the owner: interest cover below 3 while cash and short-term investments exceed all debt -> WATCH instead of BROKEN.
+
+## Part 13
+- Quality gate reads the unrounded score (score_breakdown.fund). A low score built on missing fundamentals is UNVERIFIED, not FAIL; a high score is unchanged while strictInputs is off.
+- Interest cover under 3: WATCH with proven net cash, BROKEN with net debt, otherwise UNVERIFIED.
+- Cash-flow margin and persistent burn are noted without a new threshold. Ingest status is read as of the run date.
+- Shared files: registry (MB-THESIS v4, L2-GATE bumped).
+- For Stage 3: add PaymentsToAcquireOtherPropertyPlantAndEquipment LAST in sec-config.json's capex list, so it is used only when the usual fields are absent.

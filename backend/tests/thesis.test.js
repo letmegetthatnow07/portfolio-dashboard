@@ -15,7 +15,7 @@ const healthy = over => {
     { concept: 'b:sharesOutstanding', value: 100, unit: 'shares', state: 'OK', period_end: ends[4], public_at: ends[4] }];
 };
 const screen = { qualityGate: { state: 'PASS' }, thesis: { brokenReasons: [] } };
-const covered = { status: { state: 'OK' }, snapshots: [{ as_of: '2026-11-05T00:00:00Z', payload: { form: '10-Q', accession: 'a', url: 'u', flags: [] } }] };
+const covered = { statuses: [{ as_of: '2026-11-05T00:00:00Z', payload: { state: 'OK' } }], snapshots: [{ as_of: '2026-11-05T00:00:00Z', payload: { form: '10-Q', accession: 'a', url: 'u', flags: [] } }] };
 const get = (over, s = screen) => evaluateThesis(healthy(over), s, AS, covered);
 const of = (r, id) => r.rules.find(x => x.id === id).state;
 
@@ -26,7 +26,20 @@ t(of(get({ gross: [50, ...Array(9).fill(60)] }), 'gross_margin') === 'WATCH', 'o
 t(of(get({ gross: [56, 56, ...Array(8).fill(60)] }), 'gross_margin') === 'INTACT', 'under five points: intact');
 t(of(get({ ocf: [1, 1, 1, 1, 20, 20, 20, 20, 20, 20] }), 'free_cash_turned_negative') === 'BROKEN', 'free cash turned negative');
 t(of(get({ sharesNow: 106 }), 'share_count') === 'BROKEN' && of(get({ sharesNow: 400 }), 'share_count') === 'UNVERIFIED', 'dilution, but not a split');
-t(of(get({ int: flat(20) }), 'interest_cover') === 'BROKEN', 'interest cover below 3');
+// weak cover: the balance sheet decides, and missing debt is never zero
+const bsheet = (name, value) => ({ concept: `b:${name}`, value, unit: 'USD', state: 'OK', period_end: ends[0], public_at: ends[0] });
+const cover = (...sheet) => evaluateThesis([...healthy({ int: flat(20) }), ...sheet], screen, AS, covered).rules.find(x => x.id === 'interest_cover');
+t(cover(bsheet('cash', 100), bsheet('debtCurrent', 10), bsheet('debtNoncurrent', 20)).state === 'WATCH', 'verified net cash: watch');
+t(cover(bsheet('cash', 100), bsheet('debtNoncurrent', 20), bsheet('liabilitiesCurrent', 60)).state === 'WATCH', 'cash covers current liabilities and long-term debt');
+t(cover(bsheet('cash', 100), bsheet('debtNoncurrent', 200)).state === 'BROKEN', 'net debt: broken');
+t(cover(bsheet('cash', 100), bsheet('debtNoncurrent', 20)).state === 'UNVERIFIED' && cover().state === 'UNVERIFIED', 'debt not fully known: unverified');
+t(/1\.5x/.test(cover(bsheet('cash', 100), bsheet('debtCurrent', 10), bsheet('debtNoncurrent', 20)).detail), 'the weak figure stays visible');
+// cash-flow notes change no state
+const note = over => get(over).rules.find(x => x.id === 'free_cash_turned_negative');
+t(note({ ocf: flat(1) }).state === 'INTACT' && /negative in both years/.test(note({ ocf: flat(1) }).detail), 'persistent burn is noted');
+t(/year earlier/.test(note({ ocf: [10, 10, 10, 10, 20, 20, 20, 20, 20, 20] }).detail), 'falling margin is noted', note({ ocf: [10, 10, 10, 10, 20, 20, 20, 20, 20, 20] }));
+const late = evaluateThesis(healthy({}), screen, AS, { statuses: [{ as_of: '2026-11-01', payload: { state: 'INSUFFICIENT_HISTORY' } }, { as_of: '2027-01-15', payload: { state: 'OK' } }], snapshots: covered.snapshots });
+t(late.rules.find(x => x.id === 'going_concern').state === 'UNVERIFIED', 'a later ingest status is not visible yet');
 r = evaluateThesis([], screen, AS);
 t(r.state === 'UNVERIFIED' && !r.rules.some(x => x.id !== 'quality_gate' && x.id !== 'screen_breaks' && x.state === 'INTACT'), 'no facts is never intact', r);
 t(get({}, { qualityGate: { state: 'PASS' }, thesis: { brokenReasons: ['SECTOR_BROKEN'] } }).state === 'BROKEN', 'screen break carries through');
@@ -67,10 +80,10 @@ t(classifyGoingConcern('We concluded there is no substantial doubt about our abi
 t(classifyGoingConcern('We assess substantial doubt and going concern each quarter.') === 'UNVERIFIED', 'ambiguous');
 const snap = (form, flags, as_of = '2026-11-05T00:00:00Z') => ({ as_of, payload: { form, accession: '0001-26-1', url: 'https://www.sec.gov/x', flags } });
 const flag = sentence => [{ rule: 'goingConcern', sentence }];
-const gc = (snapshots, state = 'OK') => evaluateThesis(healthy({}), screen, AS, { status: { state }, snapshots }).rules.find(x => x.id === 'going_concern');
+const gc = (snapshots, state = 'OK') => evaluateThesis(healthy({}), screen, AS, { statuses: [{ as_of: '2026-11-05T00:00:00Z', payload: { state } }], snapshots }).rules.find(x => x.id === 'going_concern');
 let g = gc([snap('10-Q', flag(doubt))]);
 t(g.state === 'BROKEN' && g.evidence[0].sentence === doubt && g.evidence[0].accession === '0001-26-1' && g.evidence[0].url, 'sentence and filing kept', g);
-t(gc([snap('10-Q', [])]).state === 'NOT_FOUND' && evaluateThesis(healthy({}), screen, AS, { status: { state: 'OK' }, snapshots: [snap('10-Q', [])] }).state === 'INTACT', 'nothing found is noted, not proof');
+t(gc([snap('10-Q', [])]).state === 'NOT_FOUND' && evaluateThesis(healthy({}), screen, AS, covered).state === 'INTACT', 'nothing found is noted, not proof');
 t(gc([snap('10-Q', [])], 'INSUFFICIENT_HISTORY').state === 'UNVERIFIED' && gc([]).state === 'UNVERIFIED' && gc([snap('8-K', [])]).state === 'UNVERIFIED', 'incomplete coverage');
 t(gc([snap('20-F', [])]).state === 'NOT_FOUND', 'a 20-F is read like any annual report');
 t(gc([snap('40-F', [])]).state === 'UNVERIFIED' && gc([snap('6-K', [], '2026-12-01'), snap('20-F', [], '2026-04-01')]).state === 'UNVERIFIED', 'attachments not read: silence proves nothing');

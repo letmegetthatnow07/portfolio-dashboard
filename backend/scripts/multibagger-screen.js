@@ -261,8 +261,7 @@ async function main() {
       const facts = await factsFor(symbol);
       const flags = await evidence.query('analytics_snapshots', { eq: { kind: 'filing_flags', symbol } });
       const status = await evidence.query('analytics_snapshots', { eq: { kind: 'sec_ingest_status', symbol } });
-      const latest = (status.data || []).sort((a, b) => String(b.as_of).localeCompare(String(a.as_of)))[0];
-      const filing = { snapshots: flags.data || [], status: latest?.payload || null };
+      const filing = { snapshots: flags.data || [], statuses: status.data || [] };
       const out = evaluateThesis(facts.state === 'OK' ? facts.data : [], result, RUN_AT.slice(0, 10), filing);
       thesisRows.push({ symbol, ...out, factsState: facts.state });
       if (facts.state !== 'FAILED') await evidence.saveSnapshot({ kind: 'thesis', symbol, as_of: `${RUN_AT.slice(0, 10)}T00:00:00Z`, payload: out });
@@ -424,8 +423,8 @@ async function main() {
     if (thesisRows.length && process.env.GITHUB_STEP_SUMMARY) {
       try {
         fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, ['### What would break the thesis (trial, changes no verdict)', '',
-          '| Stock | State | Broken or watch | Could not check |', '|---|---|---|---|',
-          ...[...new Map(thesisRows.map(r => [r.symbol, r])).values()].map(r => `| ${r.symbol} | ${r.state} | ${r.rules.filter(x => x.state === 'BROKEN' || x.state === 'WATCH').map(x => `${x.id}${x.detail ? ` (${x.detail})` : ''}`).join(', ') || '-'} | ${r.rules.filter(x => x.state === 'UNVERIFIED' || x.state === 'INSUFFICIENT_HISTORY').map(x => x.id).join(', ') || '-'} |`), '', ''].join('\n'));
+          '| Stock | State | Broken or watch | Could not check | Noted |', '|---|---|---|---|---|',
+          ...[...new Map(thesisRows.map(r => [r.symbol, r])).values()].map(r => `| ${r.symbol} | ${r.state} | ${r.rules.filter(x => x.state === 'BROKEN' || x.state === 'WATCH').map(x => `${x.id}${x.detail ? ` (${x.detail})` : ''}`).join(', ') || '-'} | ${r.rules.filter(x => x.state === 'UNVERIFIED' || x.state === 'INSUFFICIENT_HISTORY').map(x => x.id).join(', ') || '-'} | ${r.rules.filter(x => (x.state === 'INTACT' || x.state === 'NOT_FOUND') && x.detail && (x.id === 'free_cash_turned_negative' || x.id === 'going_concern')).map(x => x.detail).join('; ') || '-'} |`), '', ''].join('\n'));
       } catch (e) { console.warn(`  thesis summary not written: ${e.message}`); }
     }
     if (shockRows.length && process.env.GITHUB_STEP_SUMMARY) {

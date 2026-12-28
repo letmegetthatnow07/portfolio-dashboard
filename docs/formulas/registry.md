@@ -42,7 +42,7 @@ Fixtures record what the code does today. They catch change; they do not prove a
 | L2-SECCOMB v1 | price and fundamental sector states combined | lib/multibagger.combineSector | 1 | unknown |
 | L2-TIMING v1 | entry timing from weekly closes | lib/multibagger.timingOverlay | 1 | null when short |
 | L2-DE v1 | debt to equity from provider metrics | lib/multibagger.readDebtToEquity | 1 | null |
-| L2-GATE v1 | Layer 1 quality needed to enter or stay | lib/multibagger.qualityGate | 1 | not passed |
+| L2-GATE v2 | Layer 1 quality needed to enter or stay | lib/multibagger.qualityGate | 1 | not passed |
 | L2-STATUS v1 | display status of a screen result | lib/multibagger.statusOf | 1 | PENDING |
 | L2-EMPTY v1 | empty screening store | lib/multibagger.emptyBlob | 1 | not applicable |
 | IND-CHECK v2 | industry-specific checks on metrics | lib/industry.industryChecks | unowned | checks skipped |
@@ -82,6 +82,6 @@ Fixtures record what the code does today. They catch change; they do not prove a
 Formulas written inline in the scripts, ingested fields and analytics. See docs/handoff/stage-00.md.
 | MB-COVERAGE v1 | Layer 2 score with missing weight kept (proven and highest possible) | lib/multibagger.scoreWithCoverage | Stage 1 | weight stays in the denominator |
 | MB-BREAK v1 | Sector break confirmed by three distinct readings | lib/multibagger.confirmedBreak | Stage 1 | false |
-| MB-THESIS v3 | Kill criteria from stored SEC facts (trial) | lib/thesis.evaluateThesis | Stage 1 | UNVERIFIED |
+| MB-THESIS v4 | Kill criteria from stored SEC facts (trial) | lib/thesis.evaluateThesis | Stage 1 | UNVERIFIED |
 | MB-SALES v1 | Whether stored filings show sales | lib/thesis.salesEvidence | Stage 1 | UNKNOWN |
 | MB-GOINGCONCERN v1 | Reads a stored going-concern sentence | lib/thesis.classifyGoingConcern | Stage 1 | UNVERIFIED |

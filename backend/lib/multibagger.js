@@ -547,14 +547,20 @@ const GATE_SELL_SIGNALS = new Set(['TRIM_25', 'SELL', 'REDUCE']);   // quality e
 // a legacy 'signal' is trusted only for values the news run can never emit (it never produces TRIM_25 / WATCH / IDIOSYNCRATIC_DECAY).
 const QUALITY_ONLY_LEGACY = new Set(['TRIM_25', 'WATCH', 'IDIOSYNCRATIC_DECAY']);
 const qualitySignalOf = s => (s ? (s.quality_signal ?? (QUALITY_ONLY_LEGACY.has(s.signal) ? s.signal : null)) : null);
+const FUND_GAP = /^missing (fundamentals|roic|revenue_3y|fcf_margin|debt_equity|fcf_yield)$/;
 function qualityGate(stock, exitMode) {
   const need = exitMode ? PARAMS.QUALITY_HOLD : PARAMS.QUALITY_ENTRY;
   if (!stock) return { state: 'UNVERIFIED', need, reason: 'Not in the portfolio yet, so the quality engine has not scored it. It is scored after the close once added.' };
-  const q = stock.score_fund;
+  // The stored score_fund is rounded to one decimal (4.95 reads as 5.0). The breakdown keeps the unrounded figure.
+  const full = stock.score_breakdown?.fund;
+  const q = typeof full === 'number' && Number.isFinite(full) && Math.abs(full - stock.score_fund) <= 0.051 ? Math.round(full * 100) / 100 : stock.score_fund;
   if (typeof q !== 'number' || !Number.isFinite(q) || q < 0 || q > 10) return { state: 'UNVERIFIED', need, reason: 'The quality engine has no valid score for this stock yet (it runs after the close).' };
   if (GATE_SELL_SIGNALS.has(qualitySignalOf(stock))) return { state: 'FAIL', q, need, structural: true, reason: `The quality engine signal is ${qualitySignalOf(stock)}: it wants out of this position. Quality score ${q.toFixed(1)}.` };
   const structural = stock.w4_confirmed === true || (stock.w3_confirmed === true && stock.regime === 'IDIOSYNCRATIC_DECAY');
   if (structural) return { state: 'FAIL', q, need, structural: true, reason: `Quality engine reports structural decay (W3/W4 with idiosyncratic underperformance). Quality score ${q.toFixed(1)}.` };
+  // A low score built on filled-in values is not a finding. (Signal and structural failures above are not affected.)
+  const gaps = (stock.score_gate?.reasons || []).filter(r => FUND_GAP.test(r)).map(r => r.replace('missing ', ''));
+  if (q < need && gaps.length) return { state: 'UNVERIFIED', q, need, incomplete: true, reason: `Quality score ${q.toFixed(2)} is under ${need.toFixed(2)}, but it was built without ${gaps.join(', ')}, so it cannot be called a fail.` };
   if (q < need) return { state: 'FAIL', q, need, reason: `Quality score ${q.toFixed(2)} is below the ${need.toFixed(2)} needed to ${exitMode ? 'stay' : 'qualify as'} an alpha compounder.` };
   return { state: 'PASS', q, need, reason: `Quality score ${q.toFixed(1)} clears the ${need.toFixed(1)} bar.` };
 }
@@ -626,7 +632,7 @@ function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null
 
   const gate = qualityGate(stock, exitMode);
   // Layer 1 owns "is this a quality compounder" for holdings: a holding it has not scored yet gets no definitive verdict.
-  if (held && gate.state === 'UNVERIFIED') return noData('The quality engine has not scored this holding yet (it runs after the close). No verdict until it has.', 'UNSCORED');
+  if (held && gate.state === 'UNVERIFIED' && !gate.incomplete) return noData('The quality engine has not scored this holding yet (it runs after the close). No verdict until it has.', 'UNSCORED');
 
   // Sector mapping (most specific label first)
   const indKey = industry.classifyIndustry(stock?.industry, stock?.sector, profile.finnhubIndustry, profile.fmpIndustry, profile.fmpSector);
@@ -858,7 +864,7 @@ function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null
   if (!indChk.applies) delete parts.industry;
   const penalty = (stock?.earnings_quality_flag === 'risk' ? 10 : 0) + (stock?.dilution_flag === 'heavy' ? 8 : 0) + (marginErosion ? 5 : 0);
   const { score, scoreHigh, coverage, missingParts, scoreParts } = scoreWithCoverage(parts, penalty);
-  const blocked = coverage < SHARED.gates.definitive.minCoverage || MANDATORY_PARTS.some(k => missingParts.includes(k));
+  const blocked = !!gate.incomplete || coverage < SHARED.gates.definitive.minCoverage || MANDATORY_PARTS.some(k => missingParts.includes(k));
 
   const available = [revG, epsG, basePx, roic, gm, marketCapM, de].filter(v => v != null).length;
   let confidence = isRevRoute ? 'LOW' : available >= 6 ? 'HIGH' : available >= 4 ? 'MEDIUM' : 'LOW';
