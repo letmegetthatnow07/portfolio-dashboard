@@ -1,0 +1,33 @@
+name: Switch checks
+
+# Evidence for turning switches on. Changes no score, holding or history.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'backend/scripts/switch-checks.js'
+      - '.github/workflows/switch-checks.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+        working-directory: backend
+      - run: node scripts/switch-checks.js
+        working-directory: backend
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+          REDIS_URL: ${{ secrets.REDIS_URL }}
+          FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
