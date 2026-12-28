@@ -14,6 +14,32 @@ const iso = ms => new Date(ms).toISOString().slice(0, 10);
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const from = () => iso(Date.now() - PARAMS.shock.historyYears * 365 * 86400000);
 
+/** Largest one-day move within two sessions of the date, and the move that would have counted on that day. */
+function nearest(series, date) {
+  const P = PARAMS.shock, at = series.reduce((k, b, i) => (b.date <= date ? i : k), -1);
+  let best = null;
+  for (let i = Math.max(1, at - 2); i <= Math.min(series.length - 1, at + 2); i++) {
+    const move = series[i].value / series[i - 1].value - 1;
+    if (!best || Math.abs(move) > Math.abs(best.move)) best = { i, date: series[i].date, move };
+  }
+  if (!best || best.i <= P.stockSdDays) return null;
+  const r = [];
+  for (let j = best.i - P.stockSdDays; j < best.i; j++) r.push(series[j].value / series[j - 1].value - 1);
+  const mean = r.reduce((a, x) => a + x, 0) / r.length;
+  const need = Math.max(P.stockMinMove, P.stockSdMultiple * Math.sqrt(r.reduce((a, x) => a + (x - mean) ** 2, 0) / (r.length - 1)));
+  return { date: best.date, move: best.move, need };
+}
+
+/** Earnings dates around the event, so the catalyst can be named. Empty when the provider has none. */
+async function reportDates(symbol, date) {
+  if (!process.env.FINNHUB_API_KEY) return [];
+  const day = n => iso(Date.parse(date) + n * 86400000);
+  try {
+    const res = await axios.get('https://finnhub.io/api/v1/calendar/earnings', { params: { symbol, from: day(-7), to: day(7), token: process.env.FINNHUB_API_KEY }, timeout: 8000 });
+    return (res.data?.earningsCalendar || []).map(e => e.date);
+  } catch (_) { return []; }
+}
+
 async function bars(symbol) {
   await wait(PARAMS.providers.polygon.minGapMs);
   const res = await axios.get(`https://api.polygon.io/v2/aggs/ticker/${symbol}/range/1/day/${from()}/${iso(Date.now())}?adjusted=true&sort=asc&limit=1000&apiKey=${process.env.POLYGON_API_KEY}`, { timeout: 15000 });
@@ -31,15 +57,21 @@ async function main() {
   const spy = await bars(config.benchmark);
   const vix = await fred(PARAMS.shock.fredSeries.vix), dgs10 = await fred(PARAMS.shock.fredSeries.tenYear);
   const row = (name, asOf, r) => `| ${name} | ${asOf} | ${r.active ? r.type : 'none'} | ${r.triggers.join(', ') || '-'} | ${r.catalyst || '-'} | ${r.startDate || '-'} | ${r.insufficient.join(', ') || '-'} |`;
+  const pct = x => `${(100 * x).toFixed(1)}%`;
+  const moves = ['', '| Case | Largest move nearby | Needed to count | Earnings date found |', '|---|---|---|---|'];
   const out = ['### Shock detector on past events', '', '| Case | Date | Result | Triggers | Catalyst | Window start | Untested |', '|---|---|---|---|---|---|---|'];
   let problems = 0;
   for (const e of config.events) {
     try {
       const stock = await bars(e.symbol);
       const last = [...stock].reverse().find(b => b.date <= e.date);
-      out.push(last ? row(e.symbol, e.date, detectShock({ asOf: e.date, spy, vix, dgs10, stock })) : `| ${e.symbol} | ${e.date} | no price history | - | - | - | - |`);
+      const reports = await reportDates(e.symbol, e.date);
+      out.push(last ? row(e.symbol, e.date, detectShock({ asOf: e.date, spy, vix, dgs10, stock, reportDates: reports })) : `| ${e.symbol} | ${e.date} | no price history | - | - | - | - |`);
+      const n = nearest(stock, e.date);
+      moves.push(n ? `| ${e.symbol} | ${pct(n.move)} on ${n.date} | ${pct(n.need)} | ${reports.join(', ') || '-'} |` : `| ${e.symbol} | not enough history | - | - |`);
     } catch (err) { problems++; out.push(`| ${e.symbol} | ${e.date} | FAILED: ${redact(err.message)} | - | - | - | - |`); }
   }
+  out.push(...moves);
   const { from: a, to: b } = config.marketWindow;
   const days = spy.filter(d => d.date >= a && d.date <= b)
     .map(d => ({ date: d.date, r: detectShock({ asOf: d.date, spy, vix, dgs10, stock: spy }) }))

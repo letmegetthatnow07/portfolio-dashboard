@@ -57,6 +57,12 @@ src/shared/params.json (add.qualityObservations, cascade.w3Days, cascade.w4Days)
 - exitRuleV2: filings data, then the backtest.
 - eightKRules: review on a real 3.01 case or fixture.
 
+## Switch evidence (28 December 2026)
+- switch-checks.yml reports: limiter on the live database, provider fields (counts only), stored filed quarters.
+- shock-check.js also shows the nearby move, the move needed and the earnings date.
+- eightKRules: item 3.01 also covers voluntary exchange transfers (real filings: Etsy 2025, Fastly 2025, Culp 2026); with the switch off these force a zero score. Fixture added. Enabling it is the owner's decision.
+- exitRuleV2 back-test is not built. providerQuota still needs multibagger-screen.js counted (screener stage).
+
 ## Left for integration
 @formula tags and registry entries for the new rules; momentum and volatility display numbers in quant-engine.js.
 
