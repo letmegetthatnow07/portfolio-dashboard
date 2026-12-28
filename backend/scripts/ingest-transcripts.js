@@ -4,6 +4,7 @@
  * The log is public: counts only, never a company. A trial saves ONE company for real and reads it back to check it.
  */
 const fs = require('fs'), path = require('path');
+const crypto = require('crypto');
 const { PARAMS } = require('../lib/shared/params');
 const { createProvider, redact } = require('../lib/provider');
 const { createStore } = require('../lib/evidence-store');
@@ -70,6 +71,16 @@ async function run({ symbols, client, store, sameCompany, now = Date.now(), log 
   return total;
 }
 
+/** A new order each day, so when the daily limit runs out it is not always the same companies that miss. */
+function dailyOrder(symbols, now = Date.now()) {
+  const day = Math.floor(now / 86400000);
+  const key = s => crypto.createHash('sha256').update(`${day}|${s}`).digest('hex');
+  return [...symbols].sort((a, b) => key(a).localeCompare(key(b)));
+}
+
+/** Every call was put off and none was checked: the run did nothing and must not look successful. */
+const didNothing = total => total.deferred > 0 && !total.stored && !total.unchanged;
+
 async function holdings() {
   const { createClient: redisClient } = require('redis');
   const redis = redisClient({ url: process.env.REDIS_URL });
@@ -101,9 +112,9 @@ async function main() {
   const client = createClient({ provider: createProvider({ reserve: store.reserve }), apiKey: process.env.EQUIBLES_API_KEY });
   const all = await holdings();
   if (!all.length) throw new Error('no operating holdings found');
-  const symbols = trial ? all.slice(0, config.trialCompanies) : all;
+  const symbols = trial ? all.slice(0, config.trialCompanies) : dailyOrder(all);
   const total = await run({ symbols, client, store, sameCompany: createSameCompany() });
-  if (total.failed) process.exitCode = 1;
+  if (total.failed || didNothing(total)) process.exitCode = 1;
   if (!trial) return;
   for (const symbol of symbols) {
     const check = await verify(store, symbol);
@@ -115,4 +126,4 @@ async function main() {
 
 if (require.main === module) main().catch(e => { console.error(`Transcript ingest stopped: ${safe(e)}`); process.exit(1); });
 
-module.exports = { run, switchedOn, verify };
+module.exports = { run, switchedOn, verify, dailyOrder, didNothing };

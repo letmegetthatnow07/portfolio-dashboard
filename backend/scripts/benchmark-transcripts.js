@@ -18,6 +18,10 @@ const operatingSymbols = portfolio => [...new Set((portfolio.stocks || [])
   .filter(s => s.symbol && !isFundLikeRecord(s) && !isBlockedRecord(s))
   .map(s => String(s.symbol).toUpperCase()))];
 
+/** A run that could read nothing (daily limit, outage) learned nothing, so it must not erase an earlier PROCEED. */
+const toSave = (previous, report) =>
+  report.counts.deferred === report.counts.quarters && previous?.decision === 'PROCEED' ? previous : report;
+
 async function holdings() {
   const { createClient: redisClient } = require('redis');
   const redis = redisClient({ url: process.env.REDIS_URL });
@@ -47,7 +51,7 @@ async function main() {
   const { symbols, skipped } = await holdings();
   if (!symbols.length) throw new Error('no operating holdings found');
   const report = { ...await runBenchmark({ symbols, client, secret: process.env.EQUIBLES_API_KEY, previous, sameCompany: createSameCompany() }), requests: client.requests(), skippedUnverified: skipped };
-  save(report);
+  save(toSave(previous, report));
   console.log(summary(report));
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\`\`\`\n${summary(report)}\n\`\`\`\n`);
   // nothing at all could be read: show a red run rather than a quiet PENDING
@@ -56,4 +60,4 @@ async function main() {
 
 if (require.main === module) main().catch(e => { console.error(`Transcript benchmark stopped: ${redact(e.message).replace(/https?:\/\/\S+/g, '[link]')}`); process.exit(1); });
 
-module.exports = { operatingSymbols, unverifiedCount, summary };
+module.exports = { operatingSymbols, unverifiedCount, summary, toSave };

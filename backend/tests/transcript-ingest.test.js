@@ -1,6 +1,6 @@
 'use strict';
 /** Part B against a made-up service and an in-memory store. No network. */
-const { run, switchedOn, verify } = require('../scripts/ingest-transcripts');
+const { run, switchedOn, verify, dailyOrder, didNothing } = require('../scripts/ingest-transcripts');
 const { readTranscripts, releaseFor, docType } = require('../lib/earnings-transcripts/ingest');
 const { memoryStore } = require('../scripts/ingest-sec');
 let pass = 0, fail = 0;
@@ -78,6 +78,13 @@ const go = (store, now = NOW) => run({ symbols: ['ZZZZ'], client, store, sameCom
   t((await switchedOn(flags, null)).on === true, 'on, same rules: an old decision does not stop it');
   flags.getFlag = async () => ({ state: 'OK', data: { value: { state: 'on', rules: 'older' } } });
   t((await switchedOn(flags, null)).on === false, 'rules changed and no new PROCEED: stops');
+
+  // 40 made-up companies: same list every day, a different order, everyone gets a turn near the front
+  const names = Array.from({ length: 40 }, (_, n) => `Q${n}Z`), day = 86400000;
+  t(dailyOrder(names, NOW).join() === dailyOrder(names, NOW + 1000).join() && [...dailyOrder(names, NOW)].sort().join() === [...names].sort().join(), 'same day, same order, nobody lost');
+  const early = new Set(Array.from({ length: 30 }, (_, d) => dailyOrder(names, NOW + d * day).slice(0, 14)).flat());
+  t(early.size === 40, 'within 30 days each was among the first 14', early.size);
+  t(didNothing({ deferred: 3, stored: 0, unchanged: 0 }) && !didNothing({ deferred: 3, stored: 1, unchanged: 0 }) && !didNothing({ deferred: 0, stored: 0, unchanged: 0 }), 'all put off is a failed run');
 
   console.log(fail ? `FAILED ${fail}` : `OK: ${pass} transcript-ingest tests passed`);
   process.exit(fail ? 1 : 0);

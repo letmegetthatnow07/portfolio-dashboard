@@ -5,7 +5,7 @@ const { createClient } = require('../lib/earnings-transcripts/client');
 const C = require('../lib/earnings-transcripts/completeness');
 const B = require('../lib/earnings-transcripts/benchmark');
 const { createSameCompany } = require('../lib/earnings-transcripts/identity');
-const { operatingSymbols, unverifiedCount, summary } = require('../scripts/benchmark-transcripts');
+const { operatingSymbols, unverifiedCount, summary, toSave } = require('../scripts/benchmark-transcripts');
 let pass = 0, fail = 0;
 const t = (ok, name, x) => { ok ? pass++ : (fail++, console.log('FAIL', name, JSON.stringify(x) ?? '')); };
 
@@ -142,6 +142,10 @@ const run = (s, symbols = ['AAA'], previous = null) => B.runBenchmark({ symbols,
   const day2 = await run(rest, many, day1);
   t(day2.decision === 'PROCEED' && day2.counts.retrieved === 64 && rest.calls.length === 10, 'the rest on day two', rest.calls.length);
   t(unverifiedCount({ stocks: [{ symbol: 'AAA', instrument_type: 'Stock' }, { symbol: 'CCC', instrument_type: 'Unknown' }] }) === 1, 'skipped holdings are counted');
+
+  // a run that read nothing keeps the earlier PROCEED; one that read something replaces it
+  const before = { decision: 'PROCEED' }, blank = { counts: { quarters: 4, deferred: 4 } }, partly = { counts: { quarters: 4, deferred: 3 } };
+  t(toSave(before, blank) === before && toSave(before, partly) === partly && toSave(null, blank) === blank, 'quota run does not erase approval');
 
   // quota: the cap defers, and the next run does not re-read finished companies
   const first = await run(server({ cap: 13 }), ['AAA', 'BBB']);

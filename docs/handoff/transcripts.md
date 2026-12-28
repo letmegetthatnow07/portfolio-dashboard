@@ -52,3 +52,6 @@ Never run against the real Equibles service. reserve_calls has not been exercise
 - The flag stores the part A rules hash; changed rules stop storage until a new PROCEED.
 - Presentation-only stays its own category and still counts as explained (part A is unchanged).
 - Trial: create or change backend/lib/earnings-transcripts/trial-run.txt on Stage-4.
+- Company order changes daily, so the daily limit does not starve the same companies. A run that only deferred
+  is red. A benchmark run that read nothing keeps the earlier PROCEED.
+- Known limit: if the service changes a text and later restores the old one, readers still show the middle version.
