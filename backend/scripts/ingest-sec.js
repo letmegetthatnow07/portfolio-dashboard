@@ -12,7 +12,7 @@ const { report } = require('../lib/research/limits');
 const { redact } = require('../lib/provider');
 const { listFilings, baseForm } = require('../lib/sec/filings');
 const { factRows } = require('../lib/sec/facts');
-const { textFlags, htmlToText, riskParagraphs, changedParagraphs } = require('../lib/sec/text-rules');
+const { textFlags, rulesId, htmlToText, riskParagraphs, changedParagraphs } = require('../lib/sec/text-rules');
 const { insiderRows } = require('../lib/sec/insiders');
 const { holdingRows } = require('../lib/sec/nport');
 const { loadFunds, listSeriesFilings } = require('../lib/sec/funds');
@@ -41,7 +41,7 @@ async function ingestCompany({ symbol, cik, store, get, now, outOfTime }) {
   const accepted = new Map(filings.map(f => [f.accession, f.accepted]));
   const fresh = filings.filter(f => !seen.has(f.accession));
   const of = list => f => list.includes(baseForm(f.form));
-  const counts = { facts: 0, filings: 0, insiderRows: 0, fundRows: 0, failed: 0, waiting: 0 };
+  const counts = { facts: 0, filings: 0, insiderRows: 0, fundRows: 0, failed: 0, waiting: 0, rescanned: 0 };
   let complete = true, insidersComplete = true;
 
   const markSeen = async f => {
@@ -75,7 +75,7 @@ async function ingestCompany({ symbol, cik, store, get, now, outOfTime }) {
   const readText = async f => {
     if (!of(config.textForms)(f) || f.filed < dayBefore(now, config.textLookbackDays)) return;
     const body = await text(f.url);
-    const payload = { accession: f.accession, form: f.form, url: f.url, state: 'UNVERIFIED', flags: textFlags(body, config),
+    const payload = { accession: f.accession, form: f.form, url: f.url, state: 'UNVERIFIED', flags: textFlags(body, config), textRules: rulesId(config),
       items: f.items.filter(i => config.eightKItems.includes(i)), changedRiskParagraphs: null };
     const annual = baseForm(f.form);
     if (config.riskSections[annual]) {
@@ -91,6 +91,19 @@ async function ingestCompany({ symbol, cik, store, get, now, outOfTime }) {
     if (of(config.factForms)(f) && f.isXBRL && !inFacts.has(f.accession) && f.filed >= dayBefore(now, config.factsWaitDays)) { counts.waiting++; return; }
     await markSeen(f);
   });
+
+  // 2b. filings read under older phrase rules are read again (the flags are rebuilt, nothing else changes)
+  const older = (await readStored(store, 'analytics_snapshots', { kind: 'filing_flags', symbol }))
+    .filter(s => s.payload.textRules !== rulesId(config) && config.rescanForms.includes(baseForm(s.payload.form)));
+  for (const snapshot of older) {
+    if (outOfTime()) break;
+    try {
+      const payload = { ...snapshot.payload, flags: textFlags(await text(snapshot.payload.url), config), textRules: rulesId(config) };
+      const r = await store.upsert('analytics_snapshots', [{ kind: 'filing_flags', symbol, as_of: snapshot.as_of, payload }], 'kind,symbol,as_of');
+      if (r.state !== 'OK') throw new Error(r.reason);
+      counts.rescanned++;
+    } catch (e) { counts.failed++; console.log(`    re-read failed: ${safe(e)}`); }
+  }
 
   // 3. insider trades, oldest first so a correction can find what it corrects
   const since = dayBefore(now, config.insiderYears * 366);
@@ -196,6 +209,11 @@ function memoryStore() {
   return {
     tables,
     insert: async (table, rows, onConflict) => { keep(table, rows, onConflict); return { state: 'OK' }; },
+    upsert: async (table, rows, onConflict) => {
+      const key = r => onConflict.split(',').map(c => r[c]).join('|');
+      tables[table] = [...(tables[table] || []).filter(old => !rows.some(r => key(r) === key(old))), ...rows];
+      return { state: 'OK' };
+    },
     query: async (table, { eq = {} } = {}) => {
       const data = (tables[table] || []).filter(r => Object.entries(eq).every(([k, v]) => r[k] === v));
       return data.length ? { state: 'OK', data } : { state: 'MISSING', data: null };

@@ -66,6 +66,14 @@ const size = s => Object.fromEntries(Object.entries(s.tables).map(([k, v]) => [k
   t(h.length === 2 && h[0].weight === 0.075 && h[1].weight === null, 'two share classes kept, missing weight is null', h);
   t(textFlags(htmlToText('<p>We could identify a material weakness.</p>'), config).length === 0, 'hypothetical risk wording is not a finding');
   t(changedParagraphs(['a'], [], config) === null, 'no earlier report is unknown, not "unchanged"');
+  const flagged = store.tables.analytics_snapshots.filter(r => r.kind === 'filing_flags');
+  const stale = flagged.find(r => r.payload.form === '10-Q') || flagged[0];
+  Object.assign(stale.payload, { form: '10-Q', textRules: 'old', flags: [] });
+  console.log = () => {};
+  await go(store);
+  console.log = quiet;
+  const redone = store.tables.analytics_snapshots.find(r => r.kind === 'filing_flags' && r.as_of === stale.as_of);
+  t(redone.payload.flags.some(f => f.rule === 'goingConcern') && store.tables.analytics_snapshots.filter(r => r.kind === 'filing_flags').length === flagged.length, 'a filing read under old rules is read again, without a duplicate', redone.payload);
 
   const list = async () => ({ AAAA: '1', BBBB: '2' });
   t(await trialSymbol('', list) === 'AAAA' && await trialSymbol(' bbbb ', list) === 'BBBB', 'trial company: yours if set, else the first in the SEC list');

@@ -10,7 +10,7 @@
   "batchSize": 500,
   "dryRunSample": 20,
   "factForms": ["10-K", "10-Q", "20-F", "40-F"],
-  "textForms": ["10-K", "10-Q", "8-K", "20-F", "6-K"],
+  "textForms": ["10-K", "10-Q", "8-K", "20-F", "40-F", "6-K"],
   "recordForms": ["S-3", "424B1", "424B2", "424B3", "424B4", "424B5", "424B7", "424B8"],
   "insiderForms": ["4"],
   "fundForms": ["NPORT-P"],
@@ -42,12 +42,20 @@
   },
   "eightKItems": ["1.01", "1.03", "2.02", "3.01", "4.01", "4.02", "5.02"],
   "textRules": {
-    "goingConcern": "substantial doubt[^.]{0,120}going concern",
+    "goingConcern": "(substantial|significant)\\s+doubt[^.]{0,160}going concern|going concern[^.]{0,160}(substantial|significant)\\s+doubt|material uncertaint(y|ies)[^.]{0,200}(going concern|(substantial|significant)\\s+doubt)|going concern[^.]{0,120}material uncertaint(y|ies)",
     "materialWeakness": "material weakness",
     "restatement": "\\b(restate|restated|restatement|should no longer be relied)",
     "customerConcentration": "customers?[^.]{0,160}\\d+(\\.\\d+)?\\s*(%|percent)[^.]{0,80}(revenue|sales|receivable)"
   },
   "hypothetical": "\\b(if|could|may|might|would)\\b",
+  "conditionalDoubt": {
+    "rule": "goingConcern",
+    "keptAs": "goingConcernConditional",
+    "definite": "(?<!\\b(?:could|may|might|would|will)(?:\\s+\\w+)?\\s+)\\braise[sd]?\\s+(?:\\w+\\s+){0,2}?(substantial|significant)\\s+doubt|\\bmay cast\\s+(?:\\w+\\s+)?(substantial|significant)\\s+doubt|\\bthere (?:is|exists|remains|was)\\s+(?:\\w+\\s+){0,2}?(?:(substantial|significant)\\s+doubt|material uncertaint)|(substantial|significant)\\s+doubt[^.]{0,100}\\b(?:exists|remains)\\b|material uncertaint(?:y|ies)[^.]{0,80}\\bexists?\\b|\\bindicates?\\s+(?:the existence of\\s+)?(?:a\\s+)?material uncertaint",
+    "conditional": "\\b(if|could|may|might|would)\\b[^.]{0,120}((substantial|significant)\\s+doubt|material uncertaint)|((substantial|significant)\\s+doubt|material uncertaint\\w*)[^.]{0,60}\\b(could|might|would)\\b",
+    "maxSentences": 8
+  },
+  "rescanForms": ["10-K", "10-Q", "20-F", "40-F", "6-K"],
   "maxSentencesPerRule": 3,
   "maxSentenceChars": 600,
   "riskSections": {
