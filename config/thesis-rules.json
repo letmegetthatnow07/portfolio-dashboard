@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "note": "Kill criteria from the build plan (Stage 1). Trial: they change no verdict. Nothing here names a company.",
   "maxFactAgeDays": 200,
   "grossMargin": {
@@ -15,7 +15,7 @@
     "minimum": 3
   },
   "notYetDefined": {
-    "going_concern": "Stored filing text is not yet read by this rule."
+    "ifrs_going_concern": "Stored text pattern covers US wording only (a Stage 3 file)."
   },
   "revenueGrowth": {
     "floor": 0.08,

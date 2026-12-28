@@ -1,5 +1,5 @@
 'use strict';
-const { evaluateThesis, salesEvidence } = require('../lib/thesis');
+const { evaluateThesis, salesEvidence, classifyGoingConcern } = require('../lib/thesis');
 const { S, mb } = require('./helpers');
 let pass = 0, fail = 0;
 const t = (ok, name, x) => { ok ? pass++ : (fail++, console.log('FAIL', name, JSON.stringify(x) ?? '')); };
@@ -15,7 +15,8 @@ const healthy = over => {
     { concept: 'b:sharesOutstanding', value: 100, unit: 'shares', state: 'OK', period_end: ends[4], public_at: ends[4] }];
 };
 const screen = { qualityGate: { state: 'PASS' }, thesis: { brokenReasons: [] } };
-const get = (over, s = screen) => evaluateThesis(healthy(over), s, AS);
+const covered = { status: { state: 'OK' }, snapshots: [{ as_of: '2026-11-05T00:00:00Z', payload: { form: '10-Q', accession: 'a', url: 'u', flags: [] } }] };
+const get = (over, s = screen) => evaluateThesis(healthy(over), s, AS, covered);
 const of = (r, id) => r.rules.find(x => x.id === id).state;
 
 t(get({}).state === 'INTACT', 'healthy', get({}));
@@ -56,5 +57,23 @@ t(a.noDataCode === 'PRE_REVENUE' && !b.stale && !c.stale && c.noDataCode === 'PR
 const oldStyle = { status: 'FAIL', verdict: 'UNPROVEN_PROFITABILITY', score: null, stale: true, staleSince: new Date().toISOString() };
 const cleared = noSales(oldStyle);
 t(!cleared.stale && cleared.noDataCode === 'PRE_REVENUE', 'an older unscored result does not count as past sales', [cleared.stale, cleared.noDataCode]);
+// going concern
+const doubt = 'These conditions raise substantial doubt about our ability to continue as a going concern.';
+t(classifyGoingConcern(doubt) === 'BROKEN', 'unrelieved doubt');
+t(classifyGoingConcern("Management's plans have alleviated the substantial doubt about our ability to continue as a going concern.") === 'WATCH', 'alleviated');
+t(classifyGoingConcern('The substantial doubt about going concern is not alleviated by these plans.') === 'BROKEN', 'not alleviated');
+t(classifyGoingConcern('There is substantial doubt about going concern and management intends to take steps to alleviate it.') === 'UNVERIFIED', 'planned relief is ambiguous');
+t(classifyGoingConcern('We concluded there is no substantial doubt about our ability to continue as a going concern.') === 'NO_DOUBT', 'negated');
+t(classifyGoingConcern('We assess substantial doubt and going concern each quarter.') === 'UNVERIFIED', 'ambiguous');
+const snap = (form, flags, as_of = '2026-11-05T00:00:00Z') => ({ as_of, payload: { form, accession: '0001-26-1', url: 'https://www.sec.gov/x', flags } });
+const flag = sentence => [{ rule: 'goingConcern', sentence }];
+const gc = (snapshots, state = 'OK') => evaluateThesis(healthy({}), screen, AS, { status: { state }, snapshots }).rules.find(x => x.id === 'going_concern');
+let g = gc([snap('10-Q', flag(doubt))]);
+t(g.state === 'BROKEN' && g.evidence[0].sentence === doubt && g.evidence[0].accession === '0001-26-1' && g.evidence[0].url, 'sentence and filing kept', g);
+t(gc([snap('10-Q', [])]).state === 'NOT_FOUND' && evaluateThesis(healthy({}), screen, AS, { status: { state: 'OK' }, snapshots: [snap('10-Q', [])] }).state === 'INTACT', 'nothing found is noted, not proof');
+t(gc([snap('10-Q', [])], 'INSUFFICIENT_HISTORY').state === 'UNVERIFIED' && gc([]).state === 'UNVERIFIED' && gc([snap('8-K', [])]).state === 'UNVERIFIED', 'incomplete coverage');
+t(gc([snap('20-F', [])]).state === 'UNVERIFIED', 'IFRS report: wording not covered');
+t(gc([snap('10-K', flag(doubt), '2026-03-01'), snap('10-Q', [], '2026-11-05')]).state === 'NOT_FOUND', 'a newer report replaces an older warning');
+
 console.log(fail ? `FAILED ${fail}` : `OK: ${pass} thesis tests passed`);
 process.exit(fail ? 1 : 0);

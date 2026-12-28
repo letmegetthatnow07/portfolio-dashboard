@@ -580,7 +580,10 @@ function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null
     return { symbol, name: nm, source, held, asOf: now, verdict: 'NOT_APPLICABLE', status: 'NOT_APPLICABLE', isCompounder: false, score: null, flags: [], reasons: ['ETFs and funds are not screened: the multibagger test applies to individual operating companies.'], confidence: 'LOW' };
   }
   // While a shock is open, price-based ratios use the typical (20-session median) price, not the price on the day.
-  const shock = switches.shockRules && stock?.shock?.active ? stock.shock : null;
+  // A market-wide shock applies to every name, including watchlist names, which have no record of their own.
+  const market = sectorHealth?._marketShock;
+  const marketOpen = market?.active && (asOf ? Date.parse(asOf) : Date.now()) - Date.parse(market.asOf) < 7 * DAY_MS ? market : null;
+  const shock = switches.shockRules ? (stock?.shock?.active ? stock.shock : marketOpen) : null;
   const priceRatio = shock ? medianPriceRatio(priceBars) : null;
   const m = priceRatio ? Object.fromEntries(Object.entries(metric).map(([k, v]) => [k, PRICE_RATIOS.includes(k) && typeof v === 'number' ? v * priceRatio : v])) : metric;
   const est = estimates || null;
@@ -595,7 +598,8 @@ function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null
   const icov = num(m, 'netInterestCoverageTTM', 'netInterestCoverageAnnual');
   const cashM = num(m, 'cashAndEquivalentsAnnual'), debtM = num(m, 'totalDebtAnnual'), bvps = num(m, 'bookValuePerShareAnnual');
   const { de, raw: deRaw, unit: deUnit } = readDebtToEquity(m, profile);
-  const marketCapM = num(m, 'marketCapitalization') ?? (typeof profile.marketCapitalization === 'number' && profile.marketCapitalization > 0 ? profile.marketCapitalization : null);
+  const rawCapM = num(m, 'marketCapitalization') ?? (typeof profile.marketCapitalization === 'number' && profile.marketCapitalization > 0 ? profile.marketCapitalization : null);
+  const marketCapM = rawCapM != null && priceRatio ? rawCapM * priceRatio : rawCapM;   // same price basis as the ratios
   const ret52 = num(m, '52WeekPriceReturnDaily');
   // forward P/E: Finnhub rarely supplies one, so derive it from the nearest forward consensus EPS
   const spot = stock?.current_price > 0 ? stock.current_price
@@ -911,7 +915,7 @@ function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null
   const thesisState = thesisBroken ? 'BROKEN' : (rawVerdict === 'NOT_MULTIBAGGER' || unproven ? 'UNPROVEN' : 'INTACT');
 
   // A shock recorded by the daily engine: no new buying while it is open. It never removes a pass or sells.
-  if (shock) flag('SHOCK', 'amber', `A ${String(shock.type || 'market').toLowerCase()} shock that began ${shock.startDate || 'recently'} is still open. No new buying until it closes.${priceRatio ? ' Valuation uses the 20-session median price.' : ''}`);
+  if (shock) flag('SHOCK', 'amber', `A ${String(shock.type || 'market').toLowerCase()} shock that began ${shock.startDate || 'recently'} is still open. No new buying until it closes.${priceRatio ? ' Valuation uses the 20-session median price.' : ''}${secRaw?.price?.carried ? ` Sector price reading carried from ${String(secRaw.price.carriedFrom).slice(0, 10)}.` : ''}`);
 
   // portfolioAction depends on ownership. "Add" needs a passed quality gate AND a fully confirmed sector.
   const oldCaution = !!stock && (['WATCH', 'IDIOSYNCRATIC_DECAY'].includes(qualitySignalOf(stock)) || stock.regime === 'IDIOSYNCRATIC_DECAY' || gate.state === 'FAIL');

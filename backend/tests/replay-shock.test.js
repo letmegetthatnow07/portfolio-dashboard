@@ -27,5 +27,16 @@ const calmView = view(before, 100, false), dropped = view(after, 70, true, { pri
 t(dropped.score === calmView.score && dropped.verdict === calmView.verdict && dropped.action === 'HOLD_DONT_ADD', 'price drop: same score and verdict, no adding', [calmView.score, dropped.score]);
 t(!view(after, 70, true, { priceBars: bars.slice(-5) }).flags.some(f => /median/.test(f.message || f.text || '')), 'under 20 sessions: no median claimed');
 
+// market-wide shock reaches watchlist names and the dashboard's own checks, through the sector data
+const marketSec = { ...SEC_OK, _marketShock: { active: true, type: 'MARKET', startDate: AT.slice(0, 10), asOf: new Date().toISOString() } };
+const watch = (switches, sectorHealth, extra = {}) => mb.screen({ symbol: 'W', metric: metric(), profile: { name: 'W', finnhubIndustry: 'Software', shareOutstanding: 1000 }, estimates, sectorHealth, held: false, source: 'watchlist', priceBars: Array.from({ length: 253 }, () => ({ c: 100 })), switches, ...extra });
+const open = watch({ shockRules: true }, marketSec);
+t(open.action !== 'CANDIDATE_READY' && open.flags.some(f => f.code === 'SHOCK'), 'no new buying signal escapes a market shock', open.action);
+t(watch({ shockRules: true }, SEC_OK).flags.every(f => f.code !== 'SHOCK') && watch({ shockRules: false }, marketSec).flags.every(f => f.code !== 'SHOCK'), 'no shock, or switch off: no effect');
+// market value uses the same median price as the ratios
+const cap = (bars, on) => view({ ...after, marketCapitalization: 70000 }, 70, on, { priceBars: bars }).valuation.impliedCapM;
+const usual = view({ ...before, marketCapitalization: 100000 }, 100, false).valuation.impliedCapM;
+t(Math.abs(cap(bars, true) / usual - 1) < 0.01, 'implied market value unchanged by the one-day drop', [usual, cap(bars, true)]);
+
 console.log(fail ? `FAILED ${fail}` : `OK: ${pass} replay-shock tests passed`);
 process.exit(fail ? 1 : 0);

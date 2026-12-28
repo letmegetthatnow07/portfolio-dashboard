@@ -28,7 +28,8 @@ const fs = require('fs');
 const { evaluateThesis, salesEvidence } = require('../lib/thesis');
 const { createStore } = require('../lib/evidence-store');
 const COHORT_BUDGET_MS = 10 * 60000;
-const MIN_VALID_PEERS = 4;                                        // plan, Stage 1: fewer comparable companies means unknown
+const MIN_VALID_PEERS = 4;
+const HISTORY_PENDING_MAX = 300;                               // newest results kept while Supabase is unavailable                                        // plan, Stage 1: fewer comparable companies means unknown
 const path = require('path');
 require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
 const { createClient } = require('redis');
@@ -137,6 +138,8 @@ async function main() {
   const sectorCache = parse(await redis.get('sector_health')) || { data: {} };
   const sectorFund = parse(await redis.get('sector_fundamentals')) || { data: {} };
   const sectorData = {};
+  const marketShock = (portfolio.stocks || []).map(x => x.shock).find(x => x?.active && x.type === 'MARKET') || null;
+  sectorData._marketShock = sectorCache.data._marketShock = marketShock ? { ...marketShock, asOf: RUN_AT } : null;
   let spyBars = null, timingLeft = TIMING_MAX;
   const RUN_AT = new Date().toISOString();                       // one clock for the whole run
   const labels = parse(await redis.get('industry_labels')) || {};
@@ -165,12 +168,12 @@ async function main() {
   async function ensureSector(etf) {
     if (!etf) return;
     const hit = sectorCache.data[etf];
-    if (hit && Date.parse(RUN_AT) - new Date(hit.asOf).getTime() < DAY) { sectorData[etf] = hit; return; }
+    if (hit && !(PARAMS.switches.shockRules && marketShock) && Date.parse(RUN_AT) - new Date(hit.asOf).getTime() < DAY) { sectorData[etf] = hit; return; }
     const keep = hit?.price && hit.priceAsOf && Date.parse(RUN_AT) - new Date(hit.priceAsOf).getTime() < PRICE_MAX_AGE_MS;
     const entry = { asOf: RUN_AT, price: keep ? hit.price : null, priceAsOf: keep ? hit.priceAsOf : null, fund: null };
     // A market-wide shock: the sector price reading is carried (still dropped after 7 days), not refreshed on shock prices.
-    const carried = keep && PARAMS.switches.shockRules && (portfolio.stocks || []).some(x => x.shock?.active && x.shock.type === 'MARKET');
-    if (carried) entry.carried = true;
+    const carried = PARAMS.switches.shockRules && !!marketShock;   // never re-read a sector price on shock prices
+    if (carried && keep) entry.price = { ...hit.price, carried: true, carriedFrom: hit.priceAsOf };
     if (!carried && (polyKey || fmpKey)) {
       try {
         if (!spyBars) {
@@ -214,7 +217,11 @@ async function main() {
     if (!held && result.status !== 'PASS') return;
     try {
       const facts = await factsFor(symbol);
-      const out = evaluateThesis(facts.state === 'OK' ? facts.data : [], result, RUN_AT.slice(0, 10));
+      const flags = await evidence.query('analytics_snapshots', { eq: { kind: 'filing_flags', symbol } });
+      const status = await evidence.query('analytics_snapshots', { eq: { kind: 'sec_ingest_status', symbol } });
+      const latest = (status.data || []).sort((a, b) => String(b.as_of).localeCompare(String(a.as_of)))[0];
+      const filing = { snapshots: flags.data || [], status: latest?.payload || null };
+      const out = evaluateThesis(facts.state === 'OK' ? facts.data : [], result, RUN_AT.slice(0, 10), filing);
       thesisRows.push({ symbol, ...out, factsState: facts.state });
       if (facts.state !== 'FAILED') await evidence.saveSnapshot({ kind: 'thesis', symbol, as_of: `${RUN_AT.slice(0, 10)}T00:00:00Z`, payload: out });
     } catch (e) { console.warn(`  thesis check ${symbol}: ${e.message}`); }
@@ -248,7 +255,7 @@ async function main() {
     const sectorKey = mb.sectorKeyFor(stock?.industry, stock?.sector, inputs.profile.finnhubIndustry, inputs.profile.fmpIndustry, inputs.profile.fmpSector);
     await ensureSector(sectorKey);
     const args = { asOf: RUN_AT, symbol, ...inputs, stock, filing, earnings, sectorHealth: await sectorHealthFor(symbol, sectorKey), surprises, prev, source, held };
-    if (PARAMS.switches.shockRules && stock?.shock?.active) {          // bars for the median price
+    if (PARAMS.switches.shockRules && (stock?.shock?.active || marketShock)) {          // bars for the median price
       try { const got = await mb.fetchBars(symbol, barKeys); if (got) { args.priceBars = got.bars; if (got.source === 'polygon') await mb.sleep(POLY_SLEEP_MS); } }
       catch (e) { console.warn(`  shock price history ${symbol}: ${e.message}`); }
     }
@@ -377,14 +384,17 @@ async function main() {
   await redis.set(mb.KEY, JSON.stringify(blob));
   await redis.set('sector_health', JSON.stringify(sectorCache));
   await redis.set('sector_fundamentals', JSON.stringify(sectorFund));
-  await redis.quit();
-
   // Permanent history in Supabase (only results produced by THIS run; a failure here never fails the screen)
   const fresh_ = [
     ...Object.values(blob.portfolio).map(result => ({ result, source: 'portfolio' })),
-    ...Object.values(blob.watchlist).map(result => ({ result, source: 'watchlist' })),
+    ...Object.values(blob.watchlist).filter(r => r && !heldNow.has(r.symbol)).map(result => ({ result, source: 'watchlist' })),
   ].filter(i => i.result && !i.result.stale && Date.parse(i.result.asOf) >= runStart - 1000);
-  const sv = await store.saveResults(fresh_);
+  // Rows are parked in Redis first; anything Supabase refuses is retried on the next run.
+  const pending = [...(parse(await redis.get('history_pending')) || []), ...fresh_].slice(-HISTORY_PENDING_MAX);
+  await redis.set('history_pending', JSON.stringify(pending));
+  const sv = await store.saveResults(pending);
+  if (!sv.error) await redis.set('history_pending', '[]');
+  await redis.quit();
   console.log(sv.error ? `Supabase history: NOT saved (${sv.error}). Redis is unaffected.` : `Supabase history: ${sv.saved} result(s) saved.`);
 
   {

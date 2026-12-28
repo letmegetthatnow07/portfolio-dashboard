@@ -2217,10 +2217,10 @@
   },
   {
    "id": "MB-THESIS",
-   "version": 2,
+   "version": 3,
    "name": "evaluateThesis",
    "statement": "Kill criteria from stored SEC facts and the screen result (trial)",
-   "inputs": "financial_facts rows, screen result, asOf; thresholds in config/thesis-rules.json",
+   "inputs": "financial_facts rows, screen result, asOf, filing flags and ingest status; thresholds in config/thesis-rules.json",
    "output": "state INTACT, WATCH, BROKEN or UNVERIFIED, with one line per rule",
    "onMissing": "UNVERIFIED or INSUFFICIENT_HISTORY",
    "owner": "Stage 1",
@@ -2278,12 +2278,17 @@
         "id": "screen_breaks",
         "state": "INTACT",
         "detail": null
+       },
+       {
+        "id": "going_concern",
+        "state": "UNVERIFIED",
+        "detail": "filing text is not fully covered"
        }
       ],
       "notChecked": [
-       "going_concern"
+       "ifrs_going_concern"
       ],
-      "rulesVersion": 2,
+      "rulesVersion": 3,
       "asOf": "2026-12-27"
      }
     }
@@ -2310,6 +2315,27 @@
      "expected": {
       "state": "UNKNOWN"
      }
+    }
+   ]
+  },
+  {
+   "id": "MB-GOINGCONCERN",
+   "version": 1,
+   "name": "classifyGoingConcern",
+   "statement": "Reads one stored going-concern sentence (US wording)",
+   "inputs": "sentence",
+   "output": "BROKEN, WATCH, NO_DOUBT or UNVERIFIED",
+   "onMissing": "UNVERIFIED",
+   "owner": "Stage 1",
+   "module": "lib/thesis",
+   "function": "classifyGoingConcern",
+   "fixtures": [
+    {
+     "id": "MB-GOINGCONCERN-F1",
+     "args": [
+      "These conditions raise substantial doubt about our ability to continue as a going concern."
+     ],
+     "expected": "BROKEN"
     }
    ]
   }

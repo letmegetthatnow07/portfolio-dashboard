@@ -52,3 +52,10 @@ Sector metric and 4 peers, persistence on new data only, ADR conversion, bear-ca
 - Fixed: the thesis trial reused the name `store`, so every screen run failed when saving history. tests/screener-run.test.js now runs the whole screener.
 - Fixed: an unscored earlier result no longer counts as proof of past sales.
 - Shock (switch OFF): while open, price ratios use the 20-session median price; a market-wide shock carries the sector price reading.
+
+## Part 9
+- Thesis rules v3: going concern from stored filing_flags (newest periodic report onward), with sentence and filing link. Trial.
+- For Stage 3: sec-config/text-rules need IFRS wording ("material uncertainty", "significant doubt"), and the if/may/could/would filter drops real disclosures, so "nothing found" is not proof.
+- Shock (switch OFF): market value uses the median price; a market-wide shock reaches watchlist and dashboard checks via sector_health._marketShock and freezes the sector price reading.
+- History: unsaved rows kept in Redis history_pending and retried; holdings are not also recorded as watchlist events.
+- Shared files: registry.json and .md (MB-THESIS v3, new MB-GOINGCONCERN).

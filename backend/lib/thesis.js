@@ -99,6 +99,42 @@ function salesEvidence(rows, asOf) {
   return { state: run(series(rows, 'q:ocf', asOf), 0, 2) ? 'NONE' : 'UNKNOWN' };
 }
 
+// US GAAP wording. Phrase rules only; anything that does not clearly fit is UNVERIFIED for a person to read.
+const NEGATED = /\b(no|not any) substantial doubt\b|\bdo(es)? not raise substantial doubt\b/i;
+const NOT_RELIEVED = /\b(not|unable to)\b[^.]{0,60}\b(alleviat|mitigat)/i;
+const PLANNED = /\b(intend|expect|plan|believe|seek|design)\w*\b[^.]{0,80}\b(alleviate|mitigate)\b/i;
+const RELIEVED = /\b(is|are|was|were|has been|have been)\s+(\w+\s+){0,2}(alleviated|mitigated)\b|\b(alleviates|mitigates|alleviated|mitigated) (the |such |this )?substantial doubt\b/i;
+const RAISED = /\b(raise[sd]?|there is|there exists|exists|indicates?)\b[^.]{0,80}\bsubstantial doubt\b|\bsubstantial doubt\b[^.]{0,120}\b(exists|remains)\b/i;
+
+function classifyGoingConcern(sentence) {
+  if (NEGATED.test(sentence)) return 'NO_DOUBT';
+  if (NOT_RELIEVED.test(sentence)) return 'BROKEN';
+  if (PLANNED.test(sentence)) return 'UNVERIFIED';
+  if (RELIEVED.test(sentence)) return 'WATCH';
+  return RAISED.test(sentence) ? 'BROKEN' : 'UNVERIFIED';
+}
+
+const PERIODIC = /^(10-K|10-Q|20-F)(\/A)?$/;
+/**
+ * filing = { status: latest sec_ingest_status payload, snapshots: filing_flags rows [{as_of, payload}] }.
+ * Looks at the newest periodic report and everything filed after it. Finding nothing is not proof (the stored text
+ * reader skips sentences containing if, may, might, could or would), so it is NOT_FOUND, never INTACT.
+ */
+function goingConcernRule(filing, asOf) {
+  const public_ = (filing?.snapshots || []).filter(s => String(s.as_of).slice(0, 10) <= asOf.slice(0, 10))
+    .sort((a, b) => String(b.as_of).localeCompare(String(a.as_of)));
+  const at = public_.findIndex(s => PERIODIC.test(s.payload?.form || ''));
+  if (filing?.status?.state !== 'OK' || at < 0) return rule('going_concern', 'UNVERIFIED', 'filing text is not fully covered');
+  if (days(String(public_[at].as_of).slice(0, 10), asOf.slice(0, 10)) > RULES.maxFactAgeDays) return rule('going_concern', 'UNVERIFIED', 'latest periodic report is old');
+  const evidence = public_.slice(0, at + 1).flatMap(s => (s.payload.flags || []).filter(f => f.rule === 'goingConcern')
+    .map(f => ({ sentence: f.sentence, reading: classifyGoingConcern(f.sentence), accession: s.payload.accession, form: s.payload.form, url: s.payload.url })));
+  const hit = ['BROKEN', 'UNVERIFIED', 'WATCH'].map(k => evidence.find(e => e.reading === k)).find(Boolean);
+  if (hit) return { ...rule('going_concern', hit.reading, `${hit.form} ${hit.accession}`), evidence };
+  // foreign reports use other wording ("material uncertainty") that the stored pattern does not catch
+  if (/^20-F/.test(public_[at].payload.form)) return rule('going_concern', 'UNVERIFIED', 'IFRS wording is not covered');
+  return { ...rule('going_concern', 'NOT_FOUND'), evidence };
+}
+
 function coverRule(rows, asOf) {
   const profit = series(rows, 'q:operatingIncome', asOf), interest = series(rows, 'q:interestExpense', asOf);
   const p = run(profit, 0, 4), i = run(interest, 0, 4);
@@ -108,17 +144,18 @@ function coverRule(rows, asOf) {
 }
 
 /** rows = financial_facts for one symbol; screen = that company's screen result. */
-function evaluateThesis(rows, screen, asOf) {
+function evaluateThesis(rows, screen, asOf, filing = null) {
   const reasons = screen?.thesis?.brokenReasons || [];
   const gate = screen?.qualityGate?.state;
   const rules = [
     growthRule(rows, asOf), grossMarginRule(rows, asOf), cashRule(rows, asOf), shareRule(rows, asOf), coverRule(rows, asOf),
     rule('quality_gate', gate === 'FAIL' ? 'BROKEN' : gate === 'PASS' ? 'INTACT' : 'UNVERIFIED'),
     rule('screen_breaks', !screen?.thesis ? 'UNVERIFIED' : reasons.length ? 'BROKEN' : 'INTACT', reasons.join(', ') || null),   // includes a broken sector
+    goingConcernRule(filing, asOf),
   ];
   const has = s => rules.some(r => r.state === s);
   const state = has('BROKEN') ? 'BROKEN' : has('WATCH') ? 'WATCH' : has('UNVERIFIED') || has('INSUFFICIENT_HISTORY') ? 'UNVERIFIED' : 'INTACT';
   return { state, rules, notChecked: Object.keys(RULES.notYetDefined), rulesVersion: RULES.version, asOf };
 }
 
-module.exports = { evaluateThesis, salesEvidence, series };
+module.exports = { evaluateThesis, salesEvidence, classifyGoingConcern, series };
