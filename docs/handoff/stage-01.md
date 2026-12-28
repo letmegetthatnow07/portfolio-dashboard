@@ -59,3 +59,8 @@ Sector metric and 4 peers, persistence on new data only, ADR conversion, bear-ca
 - Shock (switch OFF): market value uses the median price; a market-wide shock reaches watchlist and dashboard checks via sector_health._marketShock and freezes the sector price reading.
 - History: unsaved rows kept in Redis history_pending and retried; holdings are not also recorded as watchlist events.
 - Shared files: registry.json and .md (MB-THESIS v3, new MB-GOINGCONCERN).
+
+## Part 10
+- Non-USD reporters: forward P/E is no longer derived from a USD price and local-currency EPS. FX conversion and ADR ratios are still not built (no verified source), so buying stays blocked.
+- Shock trial: with the switch off, each run shows what the rules would have changed for holdings with a recorded shock (analytics_snapshots kind 'shock_trial').
+- For Stage 2: the 52WeekShareChange field in daily-update.js is still unconfirmed against a real response.

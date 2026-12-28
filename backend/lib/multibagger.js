@@ -601,11 +601,13 @@ function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null
   const rawCapM = num(m, 'marketCapitalization') ?? (typeof profile.marketCapitalization === 'number' && profile.marketCapitalization > 0 ? profile.marketCapitalization : null);
   const marketCapM = rawCapM != null && priceRatio ? rawCapM * priceRatio : rawCapM;   // same price basis as the ratios
   const ret52 = num(m, '52WeekPriceReturnDaily');
-  // forward P/E: Finnhub rarely supplies one, so derive it from the nearest forward consensus EPS
+  // Price and earnings estimates must be in the same currency before one is divided by the other.
+  const foreignCurrency = typeof profile.currency === 'string' && profile.currency && profile.currency.toUpperCase() !== 'USD' ? profile.currency.toUpperCase() : null;
+  // forward P/E: Finnhub rarely supplies one, so derive it from the nearest forward consensus EPS (never across currencies)
   const spot = stock?.current_price > 0 ? stock.current_price
     : (profile.marketCapitalization > 0 && profile.shareOutstanding > 0 ? profile.marketCapitalization / profile.shareOutstanding : null);
   const estPrice = spot != null && priceRatio ? spot * priceRatio : spot;
-  const fwdPE = posNum(m, 'forwardPE') ?? (estPrice && est?.firstEps > 0 ? estPrice / est.firstEps : null);
+  const fwdPE = posNum(m, 'forwardPE') ?? (!foreignCurrency && estPrice && est?.firstEps > 0 ? estPrice / est.firstEps : null);
 
   const base = { symbol, name: nm, source, held, asOf: now, params: { exitTax: PARAMS.EXIT_TAX, horizon: PARAMS.HORIZON_YEARS } };
   // Missing data must not erase a confirmed state (see preserveOrExpire): kept, marked STALE, no buying, expires after 30 days
@@ -734,8 +736,6 @@ function screen({ symbol, metric = {}, profile = {}, stock = null, filing = null
   let timing = 'OK';
   if ((px && sma200 && px / sma200 - 1 > 0.35) || (ret52 != null && ret52 > 100)) timing = 'EXTENDED';
   else if (!(px > 0 && sma200 > 0 && ret52 != null)) timing = 'UNVERIFIED';
-  // Price and earnings estimates must be in the same currency before a valuation can lead to buying.
-  const foreignCurrency = typeof profile.currency === 'string' && profile.currency && profile.currency.toUpperCase() !== 'USD' ? profile.currency.toUpperCase() : null;
 
   // Business-dying test
   const shrinking = (rev3 != null && rev3 < 0) || (revYoY != null && revYoY < -0.02) ||

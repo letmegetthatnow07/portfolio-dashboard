@@ -203,7 +203,7 @@ async function main() {
   }
 
   // TRIAL: every filer with the same SEC industry code, without the company itself. Recorded only; no verdict reads it.
-  const peerCache = new Map(), cohortRows = [], thesisRows = [];
+  const peerCache = new Map(), cohortRows = [], thesisRows = [], shockRows = [];
   const evidence = createStore();                // NOT `store`: that is mb-store, which saves the history
 
   // TRIAL: kill criteria from stored SEC facts, for holdings and passing names. Recorded only; no verdict reads it.
@@ -255,11 +255,21 @@ async function main() {
     const sectorKey = mb.sectorKeyFor(stock?.industry, stock?.sector, inputs.profile.finnhubIndustry, inputs.profile.fmpIndustry, inputs.profile.fmpSector);
     await ensureSector(sectorKey);
     const args = { asOf: RUN_AT, symbol, ...inputs, stock, filing, earnings, sectorHealth: await sectorHealthFor(symbol, sectorKey), surprises, prev, source, held };
-    if (PARAMS.switches.shockRules && (stock?.shock?.active || marketShock)) {          // bars for the median price
+    const shockOpen = held && (stock?.shock?.active || marketShock);   // the daily engine records shocks even with the switch off
+    if (shockOpen || (PARAMS.switches.shockRules && (stock?.shock?.active || marketShock))) {          // bars for the median price
       try { const got = await mb.fetchBars(symbol, barKeys); if (got) { args.priceBars = got.bars; if (got.source === 'polygon') await mb.sleep(POLY_SLEEP_MS); } }
       catch (e) { console.warn(`  shock price history ${symbol}: ${e.message}`); }
     }
     let result = mb.screen(args);
+    // TRIAL: with the switch off, record what the shock rules WOULD have changed on a real shock.
+    if (shockOpen && !PARAMS.switches.shockRules) {
+      const would = mb.screen({ ...args, switches: { ...PARAMS.switches, shockRules: true } });
+      const view = r => ({ verdict: r.verdict, action: r.action, score: r.score ?? null });
+      const row = { symbol, shock: (stock?.shock?.active ? stock.shock : marketShock).type, now: view(result), would: view(would), medianUsed: !!args.priceBars };
+      shockRows.push(row);
+      try { await evidence.saveSnapshot({ kind: 'shock_trial', symbol, as_of: `${RUN_AT.slice(0, 10)}T00:00:00Z`, payload: row }); }
+      catch (e) { console.warn(`  shock trial ${symbol}: ${e.message}`); }
+    }
     // "No sales" from the provider is checked against the stored SEC filings before it is believed.
     if (result.noDataCode === 'PRE_REVENUE' || result.stale) {
       try {
@@ -374,6 +384,14 @@ async function main() {
           '| Stock | State | Broken or watch | Could not check |', '|---|---|---|---|',
           ...[...new Map(thesisRows.map(r => [r.symbol, r])).values()].map(r => `| ${r.symbol} | ${r.state} | ${r.rules.filter(x => x.state === 'BROKEN' || x.state === 'WATCH').map(x => `${x.id}${x.detail ? ` (${x.detail})` : ''}`).join(', ') || '-'} | ${r.rules.filter(x => x.state === 'UNVERIFIED' || x.state === 'INSUFFICIENT_HISTORY').map(x => x.id).join(', ') || '-'} |`), '', ''].join('\n'));
       } catch (e) { console.warn(`  thesis summary not written: ${e.message}`); }
+    }
+    if (shockRows.length && process.env.GITHUB_STEP_SUMMARY) {
+      const cell = v => `${v.verdict}, ${v.action}, ${v.score ?? '-'}`;
+      try {
+        fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, ['### Shock rules: what they would have changed (switch is off)', '',
+          '| Stock | Shock | Now | With shock rules | Median price used |', '|---|---|---|---|---|',
+          ...shockRows.map(r => `| ${r.symbol} | ${r.shock} | ${cell(r.now)} | ${cell(r.would)} | ${r.medianUsed ? 'yes' : 'no'} |`), '', ''].join('\n'));
+      } catch (e) { console.warn(`  shock summary not written: ${e.message}`); }
     }
     blob.runStats = { at: new Date().toISOString(), mode: FORCE ? 'force' : ONLY ? `only:${ONLY}` : WATCHLIST_ONLY ? 'watchlist-only' : 'scheduled',
       portfolioChecked: checked, portfolioNotDue: skippedFresh, watchlistScreened: queue.length, failed: runFailures.length,

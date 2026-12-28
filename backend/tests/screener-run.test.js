@@ -5,7 +5,7 @@ const fs = require('fs'), os = require('os'), path = require('path');
 const preload = path.join(os.tmpdir(), `screener-fakes-${process.pid}.js`);
 fs.writeFileSync(preload, `
 const Module = require('module'), real = Module._load;
-const DB = { portfolio: JSON.stringify({ stocks: [{ symbol: 'HELD', quantity: 5, current_price: 100, sma200: 95, type: 'Stock' }] }),
+const DB = { portfolio: JSON.stringify({ stocks: [{ symbol: 'HELD', quantity: 5, current_price: 100, sma200: 95, type: 'Stock', shock: { active: true, type: 'STOCK', startDate: '2026-12-22' } }] }),
   watchlist: JSON.stringify({ entries: [{ symbol: 'WATCH' }, { symbol: 'HELD' }] }) };
 const redis = { createClient: () => ({ on() {}, async connect() {}, async get(k) { return DB[k] ?? null; }, async set(k, v) { DB[k] = v; }, async quit() {} }) };
 const axios = { get: async () => { const e = new Error('offline'); e.response = { status: 404 }; throw e; } };
@@ -19,11 +19,16 @@ global.fetch = async url => ({ ok: true, status: 200, text: async () => '', json
 const timer = global.setTimeout; global.setTimeout = (f, ms, ...a) => timer(f, Math.min(ms || 0, 1), ...a);
 `);
 const env = { PATH: process.env.PATH, HOME: process.env.HOME, FINNHUB_API_KEY: 'x', REDIS_URL: 'redis://fake', FORCE_RUN: 'true', SUPABASE_URL: 'https://x.supabase.co', SUPABASE_SERVICE_KEY: 'k' };
+const summary = path.join(os.tmpdir(), `screener-summary-${process.pid}.md`);
+env.GITHUB_STEP_SUMMARY = summary;
 const run = spawnSync(process.execPath, ['-r', preload, path.join(__dirname, '../scripts/multibagger-screen.js')], { env, encoding: 'utf8', timeout: 60000 });
 const down = spawnSync(process.execPath, ['-r', preload, path.join(__dirname, '../scripts/multibagger-screen.js')], { env: { ...env, DB_DOWN: '1' }, encoding: 'utf8', timeout: 60000 });
 fs.unlinkSync(preload);
 const out = `${run.stdout}${run.stderr}`;
 const problems = [];
+const report = fs.existsSync(summary) ? fs.readFileSync(summary, 'utf8') : '';
+if (fs.existsSync(summary)) fs.unlinkSync(summary);
+if (!/Shock rules: what they would have changed/.test(report) || !/\| HELD \| STOCK \|/.test(report)) problems.push('a recorded shock must appear in the trial table');
 if (run.status !== 0 || /FATAL|is not a function|is not defined/.test(out)) problems.push('the run crashed');
 if (!/Supabase history:/.test(out)) problems.push('never reached the history save');
 if (!/Watchlist: 2 to screen/.test(out) || (out.match(/^\s+HELD\s/gm) || []).length !== 1) problems.push('a held stock on the watchlist must be screened once');
