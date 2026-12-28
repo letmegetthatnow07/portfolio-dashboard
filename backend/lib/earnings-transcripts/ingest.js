@@ -72,7 +72,7 @@ async function ingestCompany({ symbol, client, store, sameCompany, now }) {
   const counts = { stored: 0, unchanged: 0, unavailable: 0, rejected: 0, deferred: 0, turns: 0 };
   const list = await client.listEvents(symbol);
   if (list.state === 'DENIED') throw new Denied(list.reason);
-  if (list.state === 'DEFERRED') { counts.deferred++; return counts; }
+  if (list.state === 'DEFERRED') { counts.deferred++; counts.why = list.reason; return counts; }
   if (list.state !== 'OK' || list.listingNotice) { counts[list.state === 'NOT_FOUND' ? 'unavailable' : 'rejected']++; return counts; }
 
   const stored = await read(store, 'source_documents', { symbol, source: config.source });
@@ -89,7 +89,11 @@ async function ingestCompany({ symbol, client, store, sameCompany, now }) {
 
     const reading = await client.transcript(symbol, Math.floor(slot.index / 4), (slot.index % 4) + 1);
     if (reading.state === 'DENIED') throw new Denied(reading.reason);
-    if (reading.state !== 'OK') { counts[reading.state === 'NOT_FOUND' ? 'unavailable' : 'deferred']++; continue; }
+    if (reading.state !== 'OK') {
+      counts[reading.state === 'NOT_FOUND' ? 'unavailable' : 'deferred']++;
+      if (reading.state !== 'NOT_FOUND') counts.why = reading.reason;
+      continue;
+    }
     const { outcome } = await judge({ symbol, slot, reading, sameCompany });
     if (outcome === 'DEFERRED') { counts.deferred++; continue; }
     if (outcome !== 'RETRIEVED' && outcome !== 'PRESENTATION_ONLY') { counts.rejected++; continue; }

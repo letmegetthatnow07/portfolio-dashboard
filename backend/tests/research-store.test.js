@@ -82,7 +82,8 @@ const row = (symbol, extra) => ({ symbol, status: 'ACTIVE', ever_held: false, ti
   t(report({ home: 'neon', neon: 0.9 * 1073741824, supabase: null }).pauseLoading && report({ home: 'neon', neon: null, supabase: null }).lines[0].includes('unknown'), 'pause when nearly full; unknown stays unknown');
 
   const url = 'postgresql://u:p@host/db?sslmode=require';
-  t(connectionString(`psql '${url}'`) === url && connectionString(` ${url}\n`) === url, 'pasted psql form is accepted');
+  const strict = url.replace('require', 'verify-full');
+  t(connectionString(`psql '${url}'`) === strict && connectionString(` ${url}\n`) === strict, 'pasted psql form is accepted, checking stays strict');
   const refused = v => { try { connectionString(v); return false; } catch (e) { return !e.message.includes('secretpw'); } };
   t(refused('secretpw') && refused('postgresql://u:****@host/db'), 'bad or hidden values refused without echoing them');
 

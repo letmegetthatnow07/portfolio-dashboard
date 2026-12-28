@@ -47,7 +47,8 @@ function connectionString(pasted) {
   const found = String(pasted).match(/postgres(?:ql)?:\/\/[^\s'"]+/);
   if (!found) throw new Error('NEON_DATABASE_URL is not a connection string: it must contain postgresql://');
   if (/:\*+@/.test(found[0])) throw new Error('NEON_DATABASE_URL has a hidden password (****): copy it with the password shown');
-  return found[0];
+  // the same strict checking the driver applies today, said explicitly (it warns about the shorter words)
+  return found[0].replace(/([?&]sslmode=)(prefer|require|verify-ca)\b/, '$1verify-full');
 }
 
 /** null when no connection string is set. The driver is loaded only when first used. */

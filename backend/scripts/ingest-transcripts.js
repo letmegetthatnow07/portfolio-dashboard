@@ -58,7 +58,7 @@ async function run({ symbols, client, store, sameCompany, now = Date.now(), log 
   for (const [i, symbol] of symbols.entries()) {
     try {
       const c = await ingestCompany({ symbol, client, store, sameCompany, now });
-      for (const k of Object.keys(c)) total[k] += c[k];
+      for (const k of Object.keys(c)) if (typeof c[k] === 'number') total[k] += c[k];   // 'why' is text
       log(`  company ${i + 1}/${symbols.length}: ${JSON.stringify(c)}`);
     } catch (e) {
       if (e instanceof Denied) throw new Error(`Equibles refused the key (${e.message})`);

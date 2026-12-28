@@ -58,6 +58,10 @@ const go = (store, now = NOW) => run({ symbols: ['ZZZZ'], client, store, sameCom
   store.tables.transcript_turns.find(r => r.document_hash === newest.hash).body = 'tampered';
   t((await verify(store, 'ZZZZ')).problems === 1, 'altered text is caught on read-back');
 
+  const capped = { listEvents: async () => ({ state: 'DEFERRED', reason: 'equibles cap of 70 reached' }) };
+  const stopped = await run({ symbols: ['ZZZZ'], client: capped, store: memoryStore(), sameCompany: async () => false, now: NOW, log: l => lines.push(l) });
+  t(stopped.deferred === 1 && lines.some(l => l.includes('cap of 70')) && !('why' in stopped), 'the log says why nothing was read', stopped);
+
   short = true;
   const partial = await go(memoryStore());
   t(partial.stored === 0 && partial.rejected === 4, 'an incomplete transcript is never stored', partial);
