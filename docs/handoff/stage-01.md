@@ -70,3 +70,9 @@ Sector metric and 4 peers, persistence on new data only, ADR conversion, bear-ca
 - Currency trial: config/fx.json (FRED series) and a run-summary table. Converts forward P/E only when FMP says the US line is not an ADR. No verdict reads it; register the calculation in docs/formulas before it is ever used.
 - ADR ratios: no verified source. ADRs stay blocked.
 - Not done, raised by Stage 2: route multibagger-screen.js through provider.js so provider caps count it.
+
+## Part 12
+- FX trial: rate age limit 14 days (weekly series); the reason now names the date of a too-old rate.
+- Quality gate message shows two decimals (4.99 was printed as "5.0 is below 5.0").
+- For Stage 3: capex list lacks PaymentsToAcquireOtherPropertyPlantAndEquipment (LLY: free cash could not be checked). Use it only when the usual fields are absent.
+- Waiting for the owner: interest cover below 3 while cash and short-term investments exceed all debt -> WATCH instead of BROKEN.

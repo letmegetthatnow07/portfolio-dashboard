@@ -555,7 +555,7 @@ function qualityGate(stock, exitMode) {
   if (GATE_SELL_SIGNALS.has(qualitySignalOf(stock))) return { state: 'FAIL', q, need, structural: true, reason: `The quality engine signal is ${qualitySignalOf(stock)}: it wants out of this position. Quality score ${q.toFixed(1)}.` };
   const structural = stock.w4_confirmed === true || (stock.w3_confirmed === true && stock.regime === 'IDIOSYNCRATIC_DECAY');
   if (structural) return { state: 'FAIL', q, need, structural: true, reason: `Quality engine reports structural decay (W3/W4 with idiosyncratic underperformance). Quality score ${q.toFixed(1)}.` };
-  if (q < need) return { state: 'FAIL', q, need, reason: `Quality score ${q.toFixed(1)} is below the ${need.toFixed(1)} needed to ${exitMode ? 'stay' : 'qualify as'} an alpha compounder.` };
+  if (q < need) return { state: 'FAIL', q, need, reason: `Quality score ${q.toFixed(2)} is below the ${need.toFixed(2)} needed to ${exitMode ? 'stay' : 'qualify as'} an alpha compounder.` };
   return { state: 'PASS', q, need, reason: `Quality score ${q.toFixed(1)} clears the ${need.toFixed(1)} bar.` };
 }
 

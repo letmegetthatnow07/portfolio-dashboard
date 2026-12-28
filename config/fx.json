@@ -1,6 +1,6 @@
 {
-  "note": "FRED H.10 daily exchange rates. usdPerUnit: true = dollars per unit of the currency; false = units per dollar.",
-  "maxAgeDays": 10,
+  "note": "FRED H.10 daily exchange rates. usdPerUnit: true = dollars per unit of the currency; false = units per dollar. The series is published weekly, so the newest rate can be about 11 days old around a holiday.",
+  "maxAgeDays": 14,
   "series": {
     "EUR": {
       "id": "DEXUSEU",

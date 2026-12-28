@@ -8,7 +8,8 @@ const Module = require('module'), real = Module._load;
 const DB = { portfolio: JSON.stringify({ stocks: [{ symbol: 'HELD', quantity: 5, current_price: 100, sma200: 95, type: 'Stock', shock: { active: true, type: 'STOCK', startDate: '2026-12-22' } }] }),
   watchlist: JSON.stringify({ entries: [{ symbol: 'WATCH' }, { symbol: 'HELD' }] }) };
 const today = new Date().toISOString().slice(0, 10), year = +today.slice(0, 4);
-const money = url => url.includes('stlouisfed') ? { observations: [{ date: today, value: '1.25' }] }
+const rateDay = new Date(Date.now() - 11 * 86400000).toISOString().slice(0, 10);   // a weekly series around a holiday
+const money = url => url.includes('stlouisfed') ? { observations: [{ date: rateDay, value: '1.25' }] }
   : url.includes('/stable/profile') ? [{ isAdr: url.includes('WATCH'), currency: 'USD', price: 100 }]
   : url.includes('analyst-estimates') ? [1, 2, 3].map(n => ({ date: (year + n) + '-12-31', epsAvg: 4 + n, revenueAvg: 100 * (1 + n), numAnalystsEps: 9, numAnalystsRevenue: 9 })) : null;
 const redis = { createClient: () => ({ on() {}, async connect() {}, async get(k) { return DB[k] ?? null; }, async set(k, v) { DB[k] = v; }, async quit() {} }) };

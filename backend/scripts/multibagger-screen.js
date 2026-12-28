@@ -216,7 +216,8 @@ async function main() {
       const res = await fetch(`https://api.stlouisfed.org/fred/series/observations?series_id=${meta.id}&sort_order=desc&limit=15&file_type=json&api_key=${key}`, { signal: AbortSignal.timeout(10000) });
       if (!res.ok) return { reason: `FRED answered ${res.status}` };
       const hit = ((await res.json()).observations || []).find(o => Number(o.value) > 0 && o.date <= RUN_AT.slice(0, 10));
-      if (!hit || (Date.parse(RUN_AT) - Date.parse(hit.date)) / DAY > FX.maxAgeDays) return { reason: 'no recent exchange rate' };
+      if (!hit) return { reason: 'no exchange rate returned' };
+      if ((Date.parse(RUN_AT.slice(0, 10)) - Date.parse(hit.date)) / DAY > FX.maxAgeDays) return { reason: `latest exchange rate is from ${hit.date}` };
       return { rate: meta.usdPerUnit ? Number(hit.value) : 1 / Number(hit.value), date: hit.date };
     })().catch(() => ({ reason: 'exchange rate unavailable' })));      // never log the address: it holds the key
     return fxCache.get(currency);
