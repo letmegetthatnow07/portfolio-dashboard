@@ -47,3 +47,8 @@ Sector metric and 4 peers, persistence on new data only, ADR conversion, bear-ca
 - A held stock on the watchlist is screened once; the holding's result is used.
 - Exit from trial: stored facts reconciled against a sample of filings.
 - Shared files: docs/formulas/registry.json and .md (MB-THESIS v2, new MB-SALES).
+
+## Part 8
+- Fixed: the thesis trial reused the name `store`, so every screen run failed when saving history. tests/screener-run.test.js now runs the whole screener.
+- Fixed: an unscored earlier result no longer counts as proof of past sales.
+- Shock (switch OFF): while open, price ratios use the 20-session median price; a market-wide shock carries the sector price reading.

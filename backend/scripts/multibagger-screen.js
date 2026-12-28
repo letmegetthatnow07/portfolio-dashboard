@@ -168,7 +168,10 @@ async function main() {
     if (hit && Date.parse(RUN_AT) - new Date(hit.asOf).getTime() < DAY) { sectorData[etf] = hit; return; }
     const keep = hit?.price && hit.priceAsOf && Date.parse(RUN_AT) - new Date(hit.priceAsOf).getTime() < PRICE_MAX_AGE_MS;
     const entry = { asOf: RUN_AT, price: keep ? hit.price : null, priceAsOf: keep ? hit.priceAsOf : null, fund: null };
-    if (polyKey || fmpKey) {
+    // A market-wide shock: the sector price reading is carried (still dropped after 7 days), not refreshed on shock prices.
+    const carried = keep && PARAMS.switches.shockRules && (portfolio.stocks || []).some(x => x.shock?.active && x.shock.type === 'MARKET');
+    if (carried) entry.carried = true;
+    if (!carried && (polyKey || fmpKey)) {
       try {
         if (!spyBars) {
           const s = await mb.fetchBars('SPY', barKeys);
@@ -198,12 +201,12 @@ async function main() {
 
   // TRIAL: every filer with the same SEC industry code, without the company itself. Recorded only; no verdict reads it.
   const peerCache = new Map(), cohortRows = [], thesisRows = [];
-  const store = createStore();
+  const evidence = createStore();                // NOT `store`: that is mb-store, which saves the history
 
   // TRIAL: kill criteria from stored SEC facts, for holdings and passing names. Recorded only; no verdict reads it.
   const factsCache = new Map();
   const factsFor = symbol => {
-    if (!factsCache.has(symbol)) factsCache.set(symbol, store.query('financial_facts', { eq: { symbol } }));
+    if (!factsCache.has(symbol)) factsCache.set(symbol, evidence.query('financial_facts', { eq: { symbol } }));
     return factsCache.get(symbol);
   };
 
@@ -213,7 +216,7 @@ async function main() {
       const facts = await factsFor(symbol);
       const out = evaluateThesis(facts.state === 'OK' ? facts.data : [], result, RUN_AT.slice(0, 10));
       thesisRows.push({ symbol, ...out, factsState: facts.state });
-      if (facts.state !== 'FAILED') await store.saveSnapshot({ kind: 'thesis', symbol, as_of: `${RUN_AT.slice(0, 10)}T00:00:00Z`, payload: out });
+      if (facts.state !== 'FAILED') await evidence.saveSnapshot({ kind: 'thesis', symbol, as_of: `${RUN_AT.slice(0, 10)}T00:00:00Z`, payload: out });
     } catch (e) { console.warn(`  thesis check ${symbol}: ${e.message}`); }
   }
   let cohortMs = 0;                                              // the trial may use at most this much of the job
@@ -245,6 +248,10 @@ async function main() {
     const sectorKey = mb.sectorKeyFor(stock?.industry, stock?.sector, inputs.profile.finnhubIndustry, inputs.profile.fmpIndustry, inputs.profile.fmpSector);
     await ensureSector(sectorKey);
     const args = { asOf: RUN_AT, symbol, ...inputs, stock, filing, earnings, sectorHealth: await sectorHealthFor(symbol, sectorKey), surprises, prev, source, held };
+    if (PARAMS.switches.shockRules && stock?.shock?.active) {          // bars for the median price
+      try { const got = await mb.fetchBars(symbol, barKeys); if (got) { args.priceBars = got.bars; if (got.source === 'polygon') await mb.sleep(POLY_SLEEP_MS); } }
+      catch (e) { console.warn(`  shock price history ${symbol}: ${e.message}`); }
+    }
     let result = mb.screen(args);
     // "No sales" from the provider is checked against the stored SEC filings before it is believed.
     if (result.noDataCode === 'PRE_REVENUE' || result.stale) {

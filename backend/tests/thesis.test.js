@@ -53,5 +53,8 @@ const noSales = prev => S({ held: false, source: 'watchlist', q: null, prev, est
 let a = noSales(null), b = noSales(a), c = noSales(b);
 t(a.noDataCode === 'PRE_REVENUE' && !b.stale && !c.stale && c.noDataCode === 'PRE_REVENUE', 'a pre-revenue company never turns stale on its own earlier result', [a.noDataCode, b.stale, b.reasons?.[0]]);
 
+const oldStyle = { status: 'FAIL', verdict: 'UNPROVEN_PROFITABILITY', score: null, stale: true, staleSince: new Date().toISOString() };
+const cleared = noSales(oldStyle);
+t(!cleared.stale && cleared.noDataCode === 'PRE_REVENUE', 'an older unscored result does not count as past sales', [cleared.stale, cleared.noDataCode]);
 console.log(fail ? `FAILED ${fail}` : `OK: ${pass} thesis tests passed`);
 process.exit(fail ? 1 : 0);
