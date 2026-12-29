@@ -89,3 +89,4 @@ Added at the owner's request; nothing in this stage's code was changed.
 - The daily engine's source order and limits are in daily-engine.md, "Share counts". Finnhub 52WeekShareChange was sent for 0 of 47 companies.
 - lib/thesis.js shareRule reads b:sharesOutstanding, which the ingest fills from whichever of the two SEC tags comes first for each date, so a change can compare a cover-page count with a balance-sheet count.
 - Its split guard is params splitJump (50%). A smaller split (5-for-4 is 25%, 4-for-3 is 33%) passes it and reads as BROKEN. Checking the split history (sec-figures.js sharesNetOfSplits) would fix both.
+- Measured on 49 tracked names: a filed year-on-year share change exists for 28; current filed count for 34.

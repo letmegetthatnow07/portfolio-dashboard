@@ -83,7 +83,11 @@ Source order:
 3. Current count (shares_outstanding_m): Finnhub Profile 2 (millions), only within profileShareAgreePct of the newest filed count.
 4. Finnhub 52WeekShareChange and the metric share fields are not read.
 shares_yoy_pct and dilution_flag (holding record) come from one percentage. The database has no share-change column.
-Verified coverage: not yet measured. Run share-check.yml (12 public companies, with accession numbers) and switch-checks.yml (step 4, counts only).
+Verified coverage (runs shared by the owner, 29-30 December 2026):
+- switch-checks, 49 tracked names: current filed count 34, year-on-year change 28 (before the split check), Profile 2 sent 47, agrees with the filing 32.
+- share-check, 12 public companies: 9 read and agreed with Profile 2 (AAPL, MSFT, JPM, XOM, KO, COST, UBER, NFLX, NOW). NFLX 10-for-1 and NOW 5-for-1 splits removed correctly (-3.09%, -0.19%). META, TSM and ASML: no usable filed count, so unknown.
+- Hand reconciliation against the filing documents: not yet recorded.
+- Complete back-to-back quarters (operating cash flow, capex, revenue): 4 or more for 30 of 49 names, 12 or more for 21, 16 or more for 16.
 Limitations: multi-class companies may file no company-wide count; foreign filers report yearly, so counts go stale between reports; companyfacts has no dimensional facts; changes over 40% net of splits are unknown; stock dividends not listed as splits read as dilution.
 
 ## Left for integration
