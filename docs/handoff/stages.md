@@ -12,7 +12,7 @@
 | 7 | notify.js, monitor.yml | 0 |
 | 8 | api/, vercel.json | 0 |
 | 9 | src/ (not params.json) | 8 merged |
-| 10 | integration; may patch any file for a proven defect | all |
+| 10 | integration; may patch any file for a proven defect; start from integration-open-items.md | all |
 
 ## Rules
 1. A stage starts from the latest main, on its own branch.

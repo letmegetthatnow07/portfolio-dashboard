@@ -1,0 +1,39 @@
+# Open items for integration (plan stage 10). Read this first. Updated 29 December 2026
+
+Each item says what is wrong, what to do and how to know it is done. Found by reading the code on main; not every
+effect has been observed in live results. Also read "Left for integration" in daily-engine.md, the list in
+analytics.md and storage-decisions.md.
+
+## One fact, one source (can show different numbers today)
+1. Insiders. daily-update.js fetches Form 4 itself (lib/sec/form4 fetchInsiderForm4); Stage 3 stores
+   insider_transactions. Do: the daily engine reads the stored rows through evidence-store.js, applies
+   insiders.currentInsiderRows (4/A corrections) and uses totals only when sec_ingest_status.insidersComplete.
+   Fix evidence-store.getInsiderSummary the same way. Done when: one fetch path, a fixture with an amendment, and a
+   before/after table of insider scores.
+2. Cash flow. evidence-report.js uses lib/sec/cashflow.js on companyfacts; the engine uses sec-figures.js on 'q:'
+   rows. Do: the report reads the same rows. Done when: both show the same figure for the same quarter.
+3. Cash-flow switch. switches.secCashFlow is off, so live scores do not use SEC figures. Do: show before/after and
+   ask the owner before turning it on. Never turn it on without approval.
+4. Peer figures. lib/sec/peers.js reads SEC directly for gross margin and growth. Do: check that a tracked
+   company's own figure there equals the one from its 'q:' rows.
+
+## Missing or partial
+5. 40-F and 6-K financial statements sit in attachments that are not opened: no going-concern flag there does not
+   mean no concern. Do: read the attachments, or show these names as not checked.
+6. Formula registry: register the SEC quarter rebuild.
+7. Sample quarters of tracked names against filings (only 8 lines of one large filer and one capex total so far).
+8. Transcripts: the results-filing link is a date match (verified: false); providerReleaseId could confirm it.
+   Company-published origin is not known. Prepared remarks and questions are not split. A text restored to an
+   earlier version keeps showing the middle one.
+9. SEC calls do not go through reserve_calls().
+10. Nothing watches Neon compute hours or monthly transfer on either database (confirm whether Stage 7 covers it).
+    The nightly Supabase dump counts towards transfer.
+
+## Rules for other stages (check they were kept)
+11. Stages 8 and 9 must not serve transcript text while the site and APIs need no login.
+12. Stage 8: write the stock registry on every add, remove and screen; no hard delete of holdings.
+13. The verdict table showed "Data 100%" beside missing fcf_margin and fcf_yield. Check how coverage is counted.
+
+## Checked, no conflict found
+- Every workflow step that reads the research tables has NEON_DATABASE_URL; no API route reads them yet.
+- Stock cleanup deletes SEC rows only; transcripts, verdict history and prices stay.

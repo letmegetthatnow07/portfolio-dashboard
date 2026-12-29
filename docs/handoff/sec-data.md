@@ -51,3 +51,5 @@ analytics_snapshots is on Supabase. Read and write through backend/lib/evidence-
   concern.
 - Segment and company-specific XBRL tags are not captured. Names that do not file with the SEC stay MISSING.
 - Most sampled quarters on the watched names have not been checked by a person against filings.
+
+Open items are tracked with what to do in integration-open-items.md.

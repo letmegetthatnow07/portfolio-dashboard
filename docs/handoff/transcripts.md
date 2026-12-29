@@ -3,7 +3,8 @@
 ## Status
 - 4a benchmark: PROCEED, 28 of 28 quarters retrieved (7 companies), 28 December 2026.
 - 4b trial on the live service and Neon: passed, 29 December 2026.
-- First full run on main: not yet seen at the time of writing. It runs daily at 02:40 UTC.
+- First full run on main: 29 December 2026. 24 calls stored and 4 already saved by the trial (28 of 28), 7 companies,
+  none deferred or rejected. It runs daily at 02:40 UTC.
 - Transcript text, turns and their source_documents rows are on Neon. They are never removed by stock cleanup.
 
 ## Part A
