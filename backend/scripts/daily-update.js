@@ -41,8 +41,9 @@ const { detectShock } = require('../lib/shock');
 const shockRules = require('../lib/shock-rules');
 const history = require('../lib/history-writer');
 const { trackExitRule } = require('../lib/exit-rule');
-const { readSecFigures } = require('../lib/sec-figures');
+const { readSecFigures, sharesNetOfSplits } = require('../lib/sec-figures');
 const { basisId, nextBasis, sameBasis } = require('../lib/score-basis');
+const { classifyListingNotice, applyNotice } = require('../lib/listing-notice');
 
 const { createClient: createRedisClient }    = require('redis');
 const { createClient: createSupabaseClient } = require('@supabase/supabase-js');
@@ -1018,8 +1019,17 @@ async function fetchRecent8K(symbol, instrumentIsADR = false) {
       for (const item of items) {
         const meta = MATERIAL_ITEMS_8K[item];
         if (meta) {
-          return {
-            item, isAmendment, daysOld,
+            // 3.01 alone does not say whether this is trouble or a change of exchange: read the filing
+            let notice = null;
+            if (item === '3.01') {
+              try {
+                const doc = `https://www.sec.gov/Archives/edgar/data/${Number(cik)}/${filings.accessionNumber[i].replace(/-/g, '')}/${filings.primaryDocument[i]}`;
+                notice = classifyListingNotice((await secGet(doc, { timeout: 10000, responseType: 'text' })).data);
+              } catch (e) { notice = 'unclear'; logger.warn(`  Could not read the 3.01 filing for ${symbol}: ${e.message}`); }
+            }
+            return {
+              notice,
+              item, isAmendment, daysOld,
             label:     meta.label,
             hint:      meta.hint,
             icon:      meta.icon,
@@ -1267,6 +1277,15 @@ async function fetchFred(seriesId) {
     const res = await axios.get(`https://api.stlouisfed.org/fred/series/observations?series_id=${seriesId}&observation_start=${from}&file_type=json&api_key=${process.env.FRED_API_KEY}`, { timeout: 8000 });
     return (res.data?.observations || []).map(o => ({ date: o.date, value: Number(o.value) })).filter(o => o.value > 0);
   } catch (e) { logger.warn(`  FRED ${seriesId} unavailable: ${sanitizeMsg(e.message)}`); return []; }
+}
+
+/** Stock splits between two dates. null = could not be checked, which is not the same as none. */
+async function fetchSplits(symbol, { from, to }) {
+  try {
+    await sleep(PARAMS.providers.polygon.minGapMs);
+    const res = await axios.get(`https://api.polygon.io/v3/reference/splits?ticker=${symbol}&execution_date.gt=${from}&execution_date.lte=${to}&apiKey=${process.env.POLYGON_API_KEY}`, { timeout: 8000 });
+    return Array.isArray(res.data?.results) ? res.data.results : null;
+  } catch (e) { logger.warn(`  Split history unavailable for ${symbol}: ${sanitizeMsg(e.message)}`); return null; }
 }
 
 /** Which stocks lack the data for a verdict, and why. */
@@ -1546,10 +1565,13 @@ async function updateMarketData() {
           : null;
         if (fundamentals) fundamentals._earningsQualityFlag = earningsQualityFlag;
         // the provider sends no share change, so the dilution flag comes from filed share counts
-        if (fundamentals && fundamentals.sharesYoY == null && secFigures?.sharesChangePct != null) {
-          const DP = SCORING_PARAMS.DILUTION_PCT, pct = secFigures.sharesChangePct;
+        if (fundamentals && fundamentals.sharesYoY == null && secFigures?.shares) {
+          const DP = SCORING_PARAMS.DILUTION_PCT;
+          let pct = secFigures.shares.pct;
+          // a change large enough to flag may only be a split: confirm against the split history first
+          if (pct > DP.watchAbove || pct < DP.buybackBelow) pct = sharesNetOfSplits(secFigures.shares, await fetchSplits(stock.symbol, secFigures.shares));
           fundamentals.sharesYoY = pct;
-          fundamentals.dilutionFlag = pct > DP.heavyAbove ? 'heavy' : pct > DP.watchAbove ? 'watch' : pct < DP.buybackBelow ? 'buyback' : null;
+          fundamentals.dilutionFlag = pct == null ? null : pct > DP.heavyAbove ? 'heavy' : pct > DP.watchAbove ? 'watch' : pct < DP.buybackBelow ? 'buyback' : null;
         }
 
         // TDZ FIX: maxDrawdown declared before calculateScore to avoid temporal dead zone crash.
@@ -1565,9 +1587,13 @@ async function updateMarketData() {
           : PARAMS.switches.secCashFlow ? { ...providerFundamentals, _earningsQualityFlag: earningsQualityFlag }
           : { ...require('../lib/range-score').withSecCash(fundamentals, secCash) };
 
-        // eightKRules: a delisting notice (3.01) asks for a review and no longer forces the score to zero.
-        const thesisReview = ['3.01', '4.02'].includes(recent8K?.item) ? recent8K.item : null;
-        if (PARAMS.switches.eightKRules && recent8K?.item === '3.01') recent8K = { ...recent8K, hint: 'negative' };
+        // eightKRules: real delisting trouble stays critical, a voluntary exchange move is ignored, the rest is reviewed.
+        let thesisReview = ['3.01', '4.02'].includes(recent8K?.item) ? recent8K.item : null;
+        if (PARAMS.switches.eightKRules && recent8K?.item === '3.01') {
+          const decided = applyNotice(recent8K, recent8K.notice);
+          recent8K = decided.event;
+          if (!decided.review) thesisReview = null;
+        }
 
         // ── Market or single-stock shock ────────────────────────────────────────
         let reportDates = [];
@@ -1945,6 +1971,7 @@ async function updateMarketData() {
           event_8k_icon:       recent8K ? recent8K.icon       : null,
           event_8k_date:       recent8K ? recent8K.filedDate  : null,
           event_8k_item:       recent8K ? recent8K.item       : null,
+          event_8k_notice:     recent8K?.notice ?? null,   // 3.01 only: trouble, voluntary or unclear
           event_8k_score_adj:  recent8K ? recent8K.scoreAdj   : null,
           event_8k_days_old:   recent8K ? Math.round(recent8K.daysOld ?? 0) : null,
           event_8k_amendment:  recent8K ? (recent8K.isAmendment ?? false) : null,

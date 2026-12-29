@@ -69,6 +69,13 @@ src/shared/params.json (add.qualityObservations, cascade.w3Days, cascade.w4Days)
 - score_basis on each holding: when a company's inputs change basis, warning windows and ADD start again from that date. Old rows are kept.
 - Shock: ALAB's 17.7% and 20.0% moves were below 4 times its usual daily swing (22.6% and 28.1% needed). Thresholds unchanged.
 
+## Replay, filing notices, splits (29 December 2026)
+- shock-check: retries on 429, one price history per ticker, 8-K and item 2.02 dates from EDGAR (no headlines: the live engine passes none), one run at a time.
+- Item 3.01 text is read and classed trouble / voluntary / unclear (params.layer1.LISTING_NOTICE), stored as event_8k_notice. With eightKRules on: trouble stays critical, voluntary is ignored, unclear is reviewed. This replaces the plan's "3.01 always reviews".
+- Share change is checked against the split history before it raises a flag. ADR ratios do not affect a percentage change in ordinary shares.
+- switch-checks counts back-to-back quarters with operating cash flow, capex and revenue.
+- A five-year point-in-time exit back-test needs more than the five filed years now collected; not built.
+
 ## Left for integration
 @formula tags and registry entries for the new rules; momentum and volatility display numbers in quant-engine.js.
 

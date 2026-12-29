@@ -1,7 +1,7 @@
 'use strict';
 /** The switch checks, and the filing-event rule on a real kind of case. */
 const fs = require('fs'), path = require('path');
-const { fields, limiter, countQuarters } = require('../scripts/switch-checks');
+const { fields, limiter, completeQuarters } = require('../scripts/switch-checks');
 const { PARAMS, applyWeights, coverageOf } = require('../lib/shared/params');
 let pass = 0, fail = 0;
 const t = (ok, name, x) => { ok ? pass++ : (fail++, console.log('FAIL', name, JSON.stringify(x) ?? '')); };
@@ -9,7 +9,10 @@ const t = (ok, name, x) => { ok ? pass++ : (fail++, console.log('FAIL', name, JS
 const some = fields({ roiAnnual: 0, revenueGrowth3Y: -2, operatingCashFlowTTM: 10, capitalExpendituresTTM: 4 });
 t(some.ROIC && some['3-year revenue growth'], 'zero and negative are values', some);
 t(!some['Free-cash-flow margin'] && some['Free-cash-flow amount'] && !some['Debt / equity'], 'no revenue means no margin, though the amount is known', some);
-t(countQuarters([{ concept: 'q:ocf', state: 'OK', period_end: 'a' }, { concept: 'q:ocf', state: 'OK', period_end: 'a' }, { concept: 'q:ocf', state: 'DISPUTED', period_end: 'b' }, { concept: 'q:capex', state: 'OK', period_end: 'c' }]) === 1, 'one usable quarter');
+const q = (n, end, o = {}) => ({ concept: `q:${n}`, period_end: end, value: 1, unit: 'USD', state: 'OK', public_at: `${end}T00:00:00Z`, ...o });
+const full = end => ['ocf', 'capex', 'revenue'].map(n => q(n, end));
+const run = [...full('2025-03-31'), ...full('2025-06-30'), q('ocf', '2025-09-30'), ...full('2025-12-31'), ...full('2026-03-31'), ...full('2026-06-30')];
+t(completeQuarters(run) === 3, 'a quarter without capex breaks the run', completeQuarters(run));
 
 // Companies file item 3.01 for a voluntary move to another exchange (e.g. NYSE to Nasdaq), not only for trouble.
 const src = fs.readFileSync(path.join(__dirname, '../scripts/daily-update.js'), 'utf8');

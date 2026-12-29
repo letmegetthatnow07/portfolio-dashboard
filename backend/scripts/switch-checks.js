@@ -8,6 +8,7 @@ const axios = require('axios');
 const { PARAMS } = require('../lib/shared/params');
 const { createStore, client } = require('../lib/evidence-store');
 const { redact } = require('../lib/provider');
+const { series } = require('../lib/sec-figures');
 
 const num = v => typeof v === 'number' && Number.isFinite(v);
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -33,7 +34,22 @@ async function limiter(reserve, windowStart) {
   return { ok: first === true && second === false, first, second };
 }
 
-const countQuarters = rows => new Set(rows.filter(r => r.concept === 'q:ocf' && r.state === 'OK').map(r => r.period_end)).size;
+/** Longest run of back-to-back quarters that have operating cash flow, capex and revenue, all in one currency. */
+function completeQuarters(rows) {
+  const [min, max] = PARAMS.layer1.SEC_FIGURES.quarterGapDays;
+  let best = 0;
+  for (const unit of new Set(rows.filter(r => r.concept === 'q:ocf').map(r => r.unit))) {
+    const flows = ['ocf', 'capex', 'revenue'].map(n => series(rows, `q:${n}`, unit));
+    const ends = [...flows[0].keys()].filter(e => flows.every(f => f.has(e))).sort();
+    let run = 0;
+    ends.forEach((e, i) => {
+      const days = i ? (Date.parse(e) - Date.parse(ends[i - 1])) / 86400000 : 0;
+      run = i && days >= min && days <= max ? run + 1 : 1;
+      best = Math.max(best, run);
+    });
+  }
+  return best;
+}
 
 async function symbols() {
   const { createClient } = require('redis');
@@ -81,18 +97,18 @@ async function main() {
       ...Object.entries(counts).map(([k, v]) => `| ${k} | ${v} of ${companies} |`));
   });
 
-  await step('3. Filed quarters stored (needed by the second exit rule)', async () => {
+  await step('3. Complete, back-to-back filed quarters (operating cash flow, capex and revenue)', async () => {
     const need = PARAMS.exitRule.priorFilings + PARAMS.exitRule.confirmFilings;
     const counts = [];
     let unread = 0;
     for (const symbol of list) {
       const r = await store.query('financial_facts', { eq: { symbol } });
       if (r.state === 'FAILED') unread++;
-      counts.push(r.state === 'OK' ? countQuarters(r.data) : 0);
+      counts.push(r.state === 'OK' ? completeQuarters(r.data) : 0);
     }
     if (unread) problems++;
     const at = n => counts.filter(c => c >= n).length;
-    out.push('| Names with at least | Count |', '|---|---|', ...[1, 4, need, 20].map(n => `| ${n} quarters | ${at(n)} of ${list.length} |`), ...(unread ? ['', `${unread} names could not be read.`] : []));
+    out.push('| Names with at least | Count |', '|---|---|', ...[1, 4, need, 12, 16].map(n => `| ${n} quarters | ${at(n)} of ${list.length} |`), ...(unread ? ['', `${unread} names could not be read.`] : []));
   });
 
   console.log(out.join('\n'));
@@ -100,5 +116,5 @@ async function main() {
   process.exit(problems ? 1 : 0);
 }
 
-module.exports = { fields, limiter, countQuarters };
+module.exports = { fields, limiter, completeQuarters };
 if (require.main === module) main().catch(e => { console.error(redact(e.message)); process.exit(1); });

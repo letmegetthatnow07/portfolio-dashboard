@@ -2,7 +2,7 @@
 /** Changing inputs must not look like a changing business; coverage and share change, by hand. */
 const { basisId, nextBasis, sameBasis } = require('../lib/score-basis');
 const { inputCoverage } = require('../lib/layer1-gate');
-const { figures } = require('../lib/sec-figures');
+const { figures, sharesNetOfSplits } = require('../lib/sec-figures');
 const { withSecCash } = require('../lib/range-score');
 const quant = require('../lib/quant-engine');
 const { PARAMS } = require('../lib/shared/params');
@@ -25,9 +25,13 @@ const s = { coverage: 1, weights: PARAMS.scoringProfiles.stock_with_insider };
 t(inputCoverage(false, f, s) === 0.82, 'missing cash flow is 82%, not 100%', inputCoverage(false, f, s));
 
 const share = (period_end, value) => ({ concept: 'b:sharesOutstanding', period_end, value, unit: 'shares', state: 'OK', public_at: `${period_end}T00:00:00Z` });
-t(figures([share('2025-04-20', 100), share('2026-04-18', 108)], '2026-05-01').sharesChangePct === 8, '100 to 108 shares is 8%');
-t(figures([share('2025-04-20', 100), share('2026-04-18', 1000)], '2026-05-01').sharesChangePct === null, 'a ten-for-one split is not dilution');
-t(figures([share('2026-04-18', 100)], '2026-05-01').sharesChangePct === null, 'one count is not a change');
+const change = (a, b, splits) => sharesNetOfSplits(figures([share('2025-04-20', a), share('2026-04-18', b)], '2026-05-01').shares, splits);
+t(change(100, 108, []) === 8, '100 to 108 shares is 8%');
+t(change(100, 130, [{ split_from: 4, split_to: 5 }]) === 4, 'a 5-for-4 split leaves 4% real dilution', change(100, 130, [{ split_from: 4, split_to: 5 }]));
+t(change(100, 1000, [{ split_from: 1, split_to: 10 }]) === 0, 'a ten-for-one split is not dilution');
+t(change(100, 125, null) === null, 'splits that cannot be checked leave the change unknown');
+t(change(100, 1000, []) === null, 'an unexplained tenfold jump is not trusted');
+t(figures([share('2026-04-18', 100)], '2026-05-01').shares === null, 'one count is not a change');
 
 t(withSecCash({ has: { opMarginValue: 0.3 }, marketCapM: 100, fcfConversionKnown: false }, { state: 'OK', fcf: 2e6, revenue: 1e7 }).fcfConversionKnown === true, 'filed cash flow makes conversion known');
 console.log(fail ? `FAILED ${fail} of ${pass + fail}` : `OK: ${pass} score-basis tests passed`);

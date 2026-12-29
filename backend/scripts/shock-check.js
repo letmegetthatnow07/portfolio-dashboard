@@ -9,6 +9,7 @@ const { PARAMS } = require('../lib/shared/params');
 const { detectShock } = require('../lib/shock');
 const { toSeries } = require('../lib/shock-rules');
 const { redact } = require('../lib/provider');
+const { secGet, getCik } = require('../lib/shared/sec');
 
 const iso = ms => new Date(ms).toISOString().slice(0, 10);
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -30,19 +31,42 @@ function nearest(series, date) {
   return { date: best.date, move: best.move, need };
 }
 
-/** Earnings dates around the event, so the catalyst can be named. Empty when the provider has none. */
-async function reportDates(symbol, date) {
-  if (!process.env.FINNHUB_API_KEY) return [];
-  const day = n => iso(Date.parse(date) + n * 86400000);
-  try {
-    const res = await axios.get('https://finnhub.io/api/v1/calendar/earnings', { params: { symbol, from: day(-7), to: day(7), token: process.env.FINNHUB_API_KEY }, timeout: 8000 });
-    return (res.data?.earningsCalendar || []).map(e => e.date);
-  } catch (_) { return []; }
+
+/** Waits out a rate limit (429) a few times before giving up. */
+async function getRetrying(url, opts, { get = axios.get, sleep = wait, retries = PARAMS.providers.sec.retries } = {}) {
+  for (let attempt = 0; ; attempt++) {
+    try { return await get(url, opts); }
+    catch (e) {
+      if (e.response?.status !== 429 || attempt >= retries) throw e;
+      await sleep((Number(e.response.headers?.['retry-after']) || PARAMS.providers.polygon.windowSeconds) * 1000 * (attempt + 1));
+    }
+  }
+}
+
+/** One price history per ticker, however many events name it. */
+const once = load => { const seen = new Map(); return key => { if (!seen.has(key)) seen.set(key, load(key).catch(e => { seen.delete(key); throw e; })); return seen.get(key); }; };
+
+/** 8-K dates and results-release dates (item 2.02) from EDGAR: what the live engine knows as filings and report dates. */
+function filingDatesFrom(recent) {
+  const filings = [], reports = [];
+  (recent?.form || []).forEach((form, i) => {
+    if (form !== '8-K' && form !== '8-K/A') return;
+    filings.push(recent.filingDate[i]);
+    if (String(recent.items?.[i] || '').split(',').map(x => x.trim()).includes('2.02')) reports.push(recent.filingDate[i]);
+  });
+  return { filings, reports };
+}
+
+async function secEvents(symbol) {
+  const cik = await getCik(symbol);
+  if (!cik) return { filings: [], reports: [], found: false };
+  const res = await secGet(`https://data.sec.gov/submissions/CIK${cik}.json`);
+  return { ...filingDatesFrom(res.data?.filings?.recent), found: true };
 }
 
 async function bars(symbol) {
   await wait(PARAMS.providers.polygon.minGapMs);
-  const res = await axios.get(`https://api.polygon.io/v2/aggs/ticker/${symbol}/range/1/day/${from()}/${iso(Date.now())}?adjusted=true&sort=asc&limit=1000&apiKey=${process.env.POLYGON_API_KEY}`, { timeout: 15000 });
+  const res = await getRetrying(`https://api.polygon.io/v2/aggs/ticker/${symbol}/range/1/day/${from()}/${iso(Date.now())}?adjusted=true&sort=asc&limit=1000&apiKey=${process.env.POLYGON_API_KEY}`, { timeout: 15000 });
   return toSeries(res.data?.results);
 }
 
@@ -54,21 +78,24 @@ async function fred(id) {
 
 async function main() {
   const config = JSON.parse(fs.readFileSync(path.join(__dirname, '../../docs/handoff/shock-check-events.json'), 'utf8'));
-  const spy = await bars(config.benchmark);
+  const history = once(bars), events = once(secEvents);
+  const spy = await history(config.benchmark);
   const vix = await fred(PARAMS.shock.fredSeries.vix), dgs10 = await fred(PARAMS.shock.fredSeries.tenYear);
   const row = (name, asOf, r) => `| ${name} | ${asOf} | ${r.active ? r.type : 'none'} | ${r.triggers.join(', ') || '-'} | ${r.catalyst || '-'} | ${r.startDate || '-'} | ${r.insufficient.join(', ') || '-'} |`;
   const pct = x => `${(100 * x).toFixed(1)}%`;
+  const near = (dates, d) => dates.filter(x => Math.abs(Date.parse(x) - Date.parse(d)) <= 7 * 86400000).join(', ');
   const moves = ['', '| Case | Largest move nearby | Needed to count | Earnings date found |', '|---|---|---|---|'];
   const out = ['### Shock detector on past events', '', '| Case | Date | Result | Triggers | Catalyst | Window start | Untested |', '|---|---|---|---|---|---|---|'];
   let problems = 0;
   for (const e of config.events) {
     try {
-      const stock = await bars(e.symbol);
+      const stock = await history(e.symbol);
       const last = [...stock].reverse().find(b => b.date <= e.date);
-      const reports = await reportDates(e.symbol, e.date);
-      out.push(last ? row(e.symbol, e.date, detectShock({ asOf: e.date, spy, vix, dgs10, stock, reportDates: reports })) : `| ${e.symbol} | ${e.date} | no price history | - | - | - | - |`);
+      let sec = { filings: [], reports: [], found: false };
+      try { sec = await events(e.symbol); } catch (err) { problems++; console.log(`${e.symbol}: filings unavailable (${redact(err.message)})`); }
+      out.push(last ? row(e.symbol, e.date, detectShock({ asOf: e.date, spy, vix, dgs10, stock, reportDates: sec.reports, filingDates: sec.filings })) : `| ${e.symbol} | ${e.date} | no price history | - | - | - | - |`);
       const n = nearest(stock, e.date);
-      moves.push(n ? `| ${e.symbol} | ${pct(n.move)} on ${n.date} | ${pct(n.need)} | ${reports.join(', ') || '-'} |` : `| ${e.symbol} | not enough history | - | - |`);
+      moves.push(n ? `| ${e.symbol} | ${pct(n.move)} on ${n.date} | ${pct(n.need)} | ${near(sec.reports, e.date) || (sec.found ? 'none' : 'not checked')} |` : `| ${e.symbol} | not enough history | - | - |`);
     } catch (err) { problems++; out.push(`| ${e.symbol} | ${e.date} | FAILED: ${redact(err.message)} | - | - | - | - |`); }
   }
   out.push(...moves);
@@ -82,4 +109,5 @@ async function main() {
   process.exit(problems ? 1 : 0);
 }
 
-main().catch(e => { console.error(redact(e.message)); process.exit(1); });
+module.exports = { getRetrying, once, filingDatesFrom };
+if (require.main === module) main().catch(e => { console.error(redact(e.message)); process.exit(1); });

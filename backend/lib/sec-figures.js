@@ -42,8 +42,15 @@ function sharesChange(rows, asOf) {
   const prior = [...counts.keys()].filter(e => Math.abs(gap(e, end) - 365) <= P.priorYearToleranceDays + P.sharesToleranceDays)
     .sort((a, b) => Math.abs(gap(a, end) - 365) - Math.abs(gap(b, end) - 365))[0];
   if (!prior || !(counts.get(prior) > 0) || !(counts.get(end) > 0)) return null;
-  const pct = 100 * (counts.get(end) / counts.get(prior) - 1);
-  return Math.abs(pct) > P.sharesSplitSuspectPct ? null : +pct.toFixed(2);   // a stock split looks like this
+  return { pct: +(100 * (counts.get(end) / counts.get(prior) - 1)).toFixed(2), from: prior, to: end };
+}
+
+/** The change with stock splits taken out. null when splits are unknown, or what remains is still too large to trust. */
+function sharesNetOfSplits(shares, splits) {
+  if (!shares || !Array.isArray(splits)) return null;
+  const ratio = splits.reduce((r, s) => (s.split_from > 0 && s.split_to > 0 ? r * (s.split_to / s.split_from) : r), 1);
+  const pct = 100 * ((1 + shares.pct / 100) / ratio - 1);
+  return Math.abs(pct) > PARAMS.layer1.SEC_FIGURES.sharesSplitSuspectPct ? null : +pct.toFixed(2);
 }
 
 function none(reason) {
@@ -53,7 +60,7 @@ function none(reason) {
 
 /** rows: financial_facts rows already limited to what was public by asOf. */
 function figures(rows, asOf) {
-  return { ...quarterFigures(rows, asOf), sharesChangePct: sharesChange(rows, asOf) };
+  return { ...quarterFigures(rows, asOf), shares: sharesChange(rows, asOf) };
 }
 
 function quarterFigures(rows, asOf) {
@@ -100,4 +107,4 @@ async function readSecFigures(store, symbol, asOf) {
   return figures(facts.data.filter(r => !bad.has(r.hash)), asOf);
 }
 
-module.exports = { figures, readSecFigures };
+module.exports = { figures, readSecFigures, series, sharesNetOfSplits };
