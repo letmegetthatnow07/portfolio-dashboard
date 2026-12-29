@@ -11,7 +11,7 @@ const { createStore } = require('../lib/evidence-store');
 const { report } = require('../lib/research/limits');
 const { redact } = require('../lib/provider');
 const { listFilings, baseForm } = require('../lib/sec/filings');
-const { factRows } = require('../lib/sec/facts');
+const { factRows, factRulesId } = require('../lib/sec/facts');
 const { textFlags, rulesId, htmlToText, riskParagraphs, changedParagraphs } = require('../lib/sec/text-rules');
 const { insiderRows } = require('../lib/sec/insiders');
 const { holdingRows } = require('../lib/sec/nport');
@@ -63,11 +63,18 @@ async function ingestCompany({ symbol, cik, store, get, now, outOfTime }) {
   // 1. numbers
   const factFilings = fresh.filter(of(config.factForms));
   let inFacts = new Set();
-  if (factFilings.length && !outOfTime()) {
+  // also when the tag lists have changed since this company's numbers were last read
+  const readUnder = (await readStored(store, 'analytics_snapshots', { kind: 'sec_facts_rules', symbol }))
+    .sort((a, b) => Date.parse(b.as_of) - Date.parse(a.as_of))[0]?.payload.id;
+  const rulesChanged = readUnder !== factRulesId(config) && filings.some(of(config.factForms));
+  if ((factFilings.length || rulesChanged) && !outOfTime()) {
     const companyfacts = (await get(`https://data.sec.gov/api/xbrl/companyfacts/CIK${cik}.json`, { timeout: 30000 })).data;
     const rows = factRows({ companyfacts, symbol, cik, acceptedByAccession: accepted, asOf, config });
     await write(store, 'financial_facts', rows, 'hash');
     counts.facts = rows.length;
+    if (readUnder !== factRulesId(config)) {
+      await write(store, 'analytics_snapshots', [{ kind: 'sec_facts_rules', symbol, as_of: asOf, payload: { id: factRulesId(config) } }], 'kind,symbol,as_of');
+    }
     inFacts = new Set(rows.map(r => r.accession));
   }
 

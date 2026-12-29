@@ -25,6 +25,9 @@
     "operatingIncome": ["us-gaap:OperatingIncomeLoss", "ifrs-full:ProfitLossFromOperatingActivities"],
     "interestExpense": ["us-gaap:InterestExpense", "us-gaap:InterestExpenseNonoperating", "us-gaap:InterestExpenseDebt", "ifrs-full:InterestExpense"]
   },
+  "fallbackOnly": {
+    "capex": ["us-gaap:PaymentsToAcquireOtherPropertyPlantAndEquipment"]
+  },
   "balance": {
     "cash": ["us-gaap:CashAndCashEquivalentsAtCarryingValue", "ifrs-full:CashAndCashEquivalents"],
     "shortInvestments": ["us-gaap:ShortTermInvestments", "us-gaap:MarketableSecuritiesCurrent", "us-gaap:AvailableForSaleSecuritiesDebtSecuritiesCurrent"],

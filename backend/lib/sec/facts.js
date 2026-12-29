@@ -12,6 +12,23 @@ const { knownAt, quarterHistory } = require('./quarters');
 const sha = parts => crypto.createHash('sha256').update(parts.join('|')).digest('hex');
 const isCurrency = unit => /^[A-Z]{3}$/.test(unit);
 
+/** Changes whenever the tag lists change, so companies already loaded are read again. */
+const factRulesId = config => sha([JSON.stringify([config.quarterly, config.fallbackOnly, config.balance, config.average])]).slice(0, 12);
+
+/**
+ * A fallback tag counts only where no usual tag reports anything for an overlapping period, so the two are
+ * never mixed inside one year. Where the usual tag is merely incomplete, the quarter stays missing.
+ */
+function onlyWhereAbsent(fallback, usual) {
+  const units = {};
+  for (const [unit, facts] of Object.entries(fallback.units)) {
+    const taken = usual.flatMap(p => p.units[unit] || []);
+    const free = facts.filter(f => !taken.some(u => u.start <= f.end && u.end >= f.start));
+    if (free.length) units[unit] = free;
+  }
+  return { ...fallback, units };
+}
+
 /** One tag -> facts grouped by unit, each stamped with the time its filing became public. */
 function read(companyfacts, name, acceptedByAccession, since) {
   const [taxonomy, tag] = name.split(':');
@@ -64,7 +81,9 @@ function factRows({ companyfacts, symbol, cik, acceptedByAccession, asOf, config
 
   for (const group of ['quarterly', 'balance', 'average']) {
     for (const [name, tags] of Object.entries(config[group])) {
-      const parsed = tags.map(t => read(companyfacts, t, acceptedByAccession, since));
+      const usual = tags.map(t => read(companyfacts, t, acceptedByAccession, since));
+      const spare = (group === 'quarterly' && config.fallbackOnly?.[name]) || [];
+      const parsed = [...usual, ...spare.map(t => onlyWhereAbsent(read(companyfacts, t, acceptedByAccession, since), usual))];
       for (const p of parsed) for (const [unit, facts] of Object.entries(p.units)) rawRows(meta, p, unit, facts).forEach(add);
       if (group === 'average') continue;                                  // averages cannot be subtracted or re-labelled
 
@@ -95,4 +114,4 @@ function factRows({ companyfacts, symbol, cik, acceptedByAccession, asOf, config
   return [...rows.values()];
 }
 
-module.exports = { factRows };
+module.exports = { factRows, factRulesId };
