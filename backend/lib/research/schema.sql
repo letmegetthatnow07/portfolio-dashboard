@@ -12,3 +12,7 @@ alter table public.transcript_turns add column if not exists document_hash text;
 alter table public.transcript_turns drop constraint if exists transcript_turns_symbol_event_date_turn_index_source_key;
 alter table public.transcript_turns alter column document_hash set not null;
 create unique index if not exists transcript_turns_version on public.transcript_turns (document_hash, turn_index);
+-- Transcript turn details, so no speaker or timing is lost.
+alter table public.transcript_turns add column if not exists speaker_index integer;
+alter table public.transcript_turns add column if not exists start_seconds numeric;
+alter table public.transcript_turns add column if not exists end_seconds numeric;
