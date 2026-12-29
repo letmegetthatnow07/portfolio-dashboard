@@ -1,0 +1,36 @@
+name: Share count check
+
+# Read only. Runs when the company list or the check changes on main, or by hand.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/handoff/share-check-companies.json'
+      - 'backend/scripts/share-check.js'
+      - '.github/workflows/share-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: share-check
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+        working-directory: backend
+      - run: node scripts/share-check.js
+        working-directory: backend
+        env:
+          SEC_CONTACT_EMAIL: ${{ secrets.SEC_CONTACT_EMAIL }}
+          POLYGON_API_KEY: ${{ secrets.POLYGON_API_KEY }}
+          FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
