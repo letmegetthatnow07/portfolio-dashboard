@@ -63,6 +63,12 @@ src/shared/params.json (add.qualityObservations, cascade.w3Days, cascade.w4Days)
 - eightKRules: item 3.01 also covers voluntary exchange transfers (real filings: Etsy 2025, Fastly 2025, Culp 2026); with the switch off these force a zero score. Fixture added. Enabling it is the owner's decision.
 - exitRuleV2 back-test is not built. providerQuota still needs multibagger-screen.js counted (screener stage).
 
+## After the first real run (29 December 2026)
+- The provider sends no free cash flow and no share change. Filed quarters are the source for both (cash flow behind switches.secCashFlow; share change live, unknown when the jump looks like a split).
+- "Data %" in the strict-rule table now counts what is missing inside the fundamentals part.
+- score_basis on each holding: when a company's inputs change basis, warning windows and ADD start again from that date. Old rows are kept.
+- Shock: ALAB's 17.7% and 20.0% moves were below 4 times its usual daily swing (22.6% and 28.1% needed). Thresholds unchanged.
+
 ## Left for integration
 @formula tags and registry entries for the new rules; momentum and volatility display numbers in quant-engine.js.
 

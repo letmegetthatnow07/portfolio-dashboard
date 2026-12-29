@@ -110,6 +110,7 @@ function withSecCash(f, cash) {
     ...f, fcfMargin: margin, fcfMarginKnown: true,
     fcfYield: f.marketCapM > 0 ? cash.fcf / 1e6 / f.marketCapM : null,
     fcfConversion: op > 0 ? Math.min(1.5, margin / op) : f.fcfConversion,
+    fcfConversionKnown: op > 0 || !!f.fcfConversionKnown,
   };
 }
 

@@ -32,6 +32,20 @@ function trailingYear(flows, end) {
   return { state: 'OK', ocf, capex, fcf: ocf - capex, revenue, periodEnd: end };
 }
 
+/** Year-on-year change in shares outstanding (%), from filed share counts. A jump too large to trust is unknown. */
+function sharesChange(rows, asOf) {
+  const P = PARAMS.layer1.SEC_FIGURES;
+  const unit = rows.find(r => r.concept === 'b:sharesOutstanding')?.unit;
+  const counts = series(rows, 'b:sharesOutstanding', unit);
+  const end = [...counts.keys()].sort().pop();
+  if (!end || gap(end, asOf) > P.maxAgeDays) return null;
+  const prior = [...counts.keys()].filter(e => Math.abs(gap(e, end) - 365) <= P.priorYearToleranceDays + P.sharesToleranceDays)
+    .sort((a, b) => Math.abs(gap(a, end) - 365) - Math.abs(gap(b, end) - 365))[0];
+  if (!prior || !(counts.get(prior) > 0) || !(counts.get(end) > 0)) return null;
+  const pct = 100 * (counts.get(end) / counts.get(prior) - 1);
+  return Math.abs(pct) > P.sharesSplitSuspectPct ? null : +pct.toFixed(2);   // a stock split looks like this
+}
+
 function none(reason) {
   return { state: 'MISSING', reason, quarterEnd: null, unit: null, ocf: null, capex: null, netIncome: null,
     capexException: false, earningsQualityFlag: null, debtMaturityFlag: null, ttm: { state: 'MISSING', reason } };
@@ -39,6 +53,10 @@ function none(reason) {
 
 /** rows: financial_facts rows already limited to what was public by asOf. */
 function figures(rows, asOf) {
+  return { ...quarterFigures(rows, asOf), sharesChangePct: sharesChange(rows, asOf) };
+}
+
+function quarterFigures(rows, asOf) {
   const P = PARAMS.layer1.SEC_FIGURES;
   const newest = rows.filter(r => r.concept === 'q:ocf' && r.period_end).sort((a, b) => a.period_end.localeCompare(b.period_end) || Date.parse(a.public_at) - Date.parse(b.public_at)).pop();
   if (!newest) return none('no filed quarters stored');

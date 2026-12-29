@@ -42,6 +42,7 @@ const shockRules = require('../lib/shock-rules');
 const history = require('../lib/history-writer');
 const { trackExitRule } = require('../lib/exit-rule');
 const { readSecFigures } = require('../lib/sec-figures');
+const { basisId, nextBasis, sameBasis } = require('../lib/score-basis');
 
 const { createClient: createRedisClient }    = require('redis');
 const { createClient: createSupabaseClient } = require('@supabase/supabase-js');
@@ -1544,6 +1545,12 @@ async function updateMarketData() {
           ? { ocf: inMillions(secFigures.ocf), capex: inMillions(secFigures.capex), netIncome: inMillions(secFigures.netIncome), quarterEnd: secFigures.quarterEnd }
           : null;
         if (fundamentals) fundamentals._earningsQualityFlag = earningsQualityFlag;
+        // the provider sends no share change, so the dilution flag comes from filed share counts
+        if (fundamentals && fundamentals.sharesYoY == null && secFigures?.sharesChangePct != null) {
+          const DP = SCORING_PARAMS.DILUTION_PCT, pct = secFigures.sharesChangePct;
+          fundamentals.sharesYoY = pct;
+          fundamentals.dilutionFlag = pct > DP.heavyAbove ? 'heavy' : pct > DP.watchAbove ? 'watch' : pct < DP.buybackBelow ? 'buyback' : null;
+        }
 
         // TDZ FIX: maxDrawdown declared before calculateScore to avoid temporal dead zone crash.
         const maxDrawdown = technicals ? computeMaxDrawdown(technicals.historyAsc) : null;
@@ -1553,6 +1560,7 @@ async function updateMarketData() {
         const secCash = !instrumentIsETF && fundamentals ? secFigures.ttm : { state: 'MISSING', reason: 'not an operating company' };
         const providerFundamentals = fundamentals ? { ...fundamentals } : fundamentals;
         if (PARAMS.switches.secCashFlow && secCash.state === 'OK') fundamentals = require('../lib/range-score').withSecCash(fundamentals, secCash);
+        const scoreBasis = nextBasis(stock.score_basis, basisId(PARAMS.switches.secCashFlow, secCash), TODAY);
         const otherFundamentals = !fundamentals ? null
           : PARAMS.switches.secCashFlow ? { ...providerFundamentals, _earningsQualityFlag: earningsQualityFlag }
           : { ...require('../lib/range-score').withSecCash(fundamentals, secCash) };
@@ -1753,7 +1761,7 @@ async function updateMarketData() {
 
           if (supError) logger.warn(`Supabase history fetch failed: ${supError.message}`);
           // W5 FIX: explicit date sort — safer than relying on DB ordering + .reverse().
-          const history252d = (supData || []).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+          const history252d = sameBasis((supData || []).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0), scoreBasis);
 
           // Same warning windows for every company, from params.json. (An AI moat rating used to change them.)
           const { w1Days: _w1Days, w2Days: _w2Days, w3Days: _w3Days, w4Days: _w4Days } = PARAMS.cascade;
@@ -1909,6 +1917,7 @@ async function updateMarketData() {
           w2_confirmed:    w2,
           score_gate:      scoreGate,
           shock:           shockState,
+          score_basis:     scoreBasis,
           exit_review:     PARAMS.switches.exitRuleV2 ? exitReview : null,
           thesis_review:   thesisReview,
           cascade_status:  cascadeState,   // which warning windows have enough history (UNAVAILABLE is not a clear)

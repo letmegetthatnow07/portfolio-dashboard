@@ -20,6 +20,16 @@ function requiredMissing(f) {
   return out;
 }
 
+/** Share of the score's inputs that are really present, counting what is missing inside the fundamentals part. */
+function inputCoverage(isETF, fundamentals, scoreObj) {
+  if (isETF || !fundamentals || scoreObj.coverage == null) return scoreObj.coverage;
+  const W = PARAMS.layer1.FUND_WEIGHTS[fundamentals._hypergrowthMode ? 'hypergrowth' : 'standard'];
+  const gone = requiredMissing(fundamentals);
+  const lost = [['roic', W.roic], ['revenue_3y', W.growth], ['fcf_margin', W.fcf], ['debt_equity', W.debt]]
+    .reduce((s, [name, w]) => s + (gone.includes(name) ? w : 0), 0);
+  return +Math.max(0, scoreObj.coverage - (scoreObj.weights.fund || 0) * lost).toFixed(3);
+}
+
 function inputGate({ isETF, fundamentals, scoreObj, marketRegime = 'NORMAL' }) {
   if (scoreObj._8kCriticalOverride) return { definitive: true, reasons: [], coverage: scoreObj.coverage, lo: 0, hi: 0 };
   const reasons = isETF ? [] : requiredMissing(fundamentals).map(x => `missing ${x}`);
@@ -28,9 +38,10 @@ function inputGate({ isETF, fundamentals, scoreObj, marketRegime = 'NORMAL' }) {
   const L = PARAMS.layer1;
   const conversion = !isETF && fundamentals?.fcfConversionKnown === false ? 10 * (scoreObj.weights.fund || 0) * L.MOAT_BLEND * L.MOAT.weights.conversion : 0;
   const lo = Math.max(0, scoreObj.total - 5 * open - conversion), hi = Math.min(10, scoreObj.total + 5 * open + conversion);
-  if (!(scoreObj.coverage >= PARAMS.gates.definitive.minCoverage)) reasons.push(`only ${Math.round(100 * scoreObj.coverage)}% of inputs present`);
+  const coverage = inputCoverage(isETF, fundamentals, scoreObj);
+  if (!(coverage >= PARAMS.gates.definitive.minCoverage)) reasons.push(`only ${Math.round(100 * coverage)}% of inputs present`);
   if (scoreBand(lo, marketRegime) !== scoreBand(hi, marketRegime)) reasons.push('verdict depends on a missing input');
-  return { definitive: reasons.length === 0, reasons, coverage: scoreObj.coverage, lo: +lo.toFixed(2), hi: +hi.toFixed(2) };
+  return { definitive: reasons.length === 0, reasons, coverage, lo: +lo.toFixed(2), hi: +hi.toFixed(2) };
 }
 
-module.exports = { inputGate, requiredMissing };
+module.exports = { inputGate, inputCoverage, requiredMissing };
