@@ -32,25 +32,62 @@ function trailingYear(flows, end) {
   return { state: 'OK', ocf, capex, fcf: ocf - capex, revenue, periodEnd: end };
 }
 
-/** Year-on-year change in shares outstanding (%), from filed share counts. A jump too large to trust is unknown. */
+/** Rows of one filed share tag, in shares. Tags are never mixed: a cover-page count and a balance-sheet count differ. */
+function tagCounts(rows, tag) {
+  return series(rows.filter(r => r.concept === tag), tag, 'shares');
+}
+
+/**
+ * Year-on-year change in shares outstanding from filed counts, each tag against itself.
+ * null = missing, stale, or the two tags disagree. A split is still in the number: see sharesNetOfSplits.
+ */
 function sharesChange(rows, asOf) {
+  const P = PARAMS.layer1.SEC_FIGURES, found = [];
+  for (const tag of P.shareTags) {
+    const counts = tagCounts(rows, tag);
+    const end = [...counts.keys()].sort().pop();
+    if (!end || gap(end, asOf) > P.maxAgeDays) continue;
+    const prior = [...counts.keys()].filter(e => Math.abs(gap(e, end) - 365) <= P.sharesToleranceDays)
+      .sort((a, b) => Math.abs(gap(a, end) - 365) - Math.abs(gap(b, end) - 365))[0];
+    if (!prior || !(counts.get(prior) > 0) || !(counts.get(end) > 0)) continue;
+    found.push({ tag, from: prior, to: end, pct: +(100 * (counts.get(end) / counts.get(prior) - 1)).toFixed(2) });
+  }
+  if (!found.length) return null;
+  if (found.some(f => Math.abs(f.pct - found[0].pct) > P.shareTagAgreePoints)) return null;   // conflicting tags
+  return found.sort((a, b) => b.to.localeCompare(a.to))[0];
+}
+
+/** The newest filed share count, from either tag. */
+function latestShareCount(rows, asOf) {
   const P = PARAMS.layer1.SEC_FIGURES;
-  const unit = rows.find(r => r.concept === 'b:sharesOutstanding')?.unit;
-  const counts = series(rows, 'b:sharesOutstanding', unit);
-  const end = [...counts.keys()].sort().pop();
-  if (!end || gap(end, asOf) > P.maxAgeDays) return null;
-  const prior = [...counts.keys()].filter(e => Math.abs(gap(e, end) - 365) <= P.priorYearToleranceDays + P.sharesToleranceDays)
-    .sort((a, b) => Math.abs(gap(a, end) - 365) - Math.abs(gap(b, end) - 365))[0];
-  if (!prior || !(counts.get(prior) > 0) || !(counts.get(end) > 0)) return null;
-  return { pct: +(100 * (counts.get(end) / counts.get(prior) - 1)).toFixed(2), from: prior, to: end };
+  const newest = P.shareTags.flatMap(tag => [...tagCounts(rows, tag)].map(([end, value]) => ({ tag, end, value })))
+    .sort((a, b) => a.end.localeCompare(b.end)).pop();
+  return newest && gap(newest.end, asOf) <= P.maxAgeDays && newest.value > 0 ? newest : null;
+}
+
+/** The provider's current count (millions), only when it agrees with the filed count. Otherwise unknown. */
+function verifiedShares(profileMillions, filed) {
+  if (!(profileMillions > 0) || !filed) return null;
+  const off = Math.abs(profileMillions * 1e6 / filed.value - 1) * 100;
+  return off <= PARAMS.layer1.SEC_FIGURES.profileShareAgreePct ? profileMillions : null;
 }
 
 /** The change with stock splits taken out. null when splits are unknown, or what remains is still too large to trust. */
 function sharesNetOfSplits(shares, splits) {
   if (!shares || !Array.isArray(splits)) return null;
-  const ratio = splits.reduce((r, s) => (s.split_from > 0 && s.split_to > 0 ? r * (s.split_to / s.split_from) : r), 1);
+  const ratio = splits.reduce((r, x) => (x.split_from > 0 && x.split_to > 0 ? r * (x.split_to / x.split_from) : r), 1);
   const pct = 100 * ((1 + shares.pct / 100) / ratio - 1);
   return Math.abs(pct) > PARAMS.layer1.SEC_FIGURES.sharesSplitSuspectPct ? null : +pct.toFixed(2);
+}
+
+/** The fields the engine stores. One percentage gives both shares_yoy_pct and dilution_flag. */
+function shareFields(filed, splits) {
+  const DP = PARAMS.layer1.DILUTION_PCT;
+  const pct = filed?.shares ? sharesNetOfSplits(filed.shares, splits) : null;
+  return {
+    sharesYoYPct: pct,
+    dilutionFlag: pct == null ? null : pct > DP.heavyAbove ? 'heavy' : pct > DP.watchAbove ? 'watch' : pct < DP.buybackBelow ? 'buyback' : null,
+  };
 }
 
 function none(reason) {
@@ -60,7 +97,7 @@ function none(reason) {
 
 /** rows: financial_facts rows already limited to what was public by asOf. */
 function figures(rows, asOf) {
-  return { ...quarterFigures(rows, asOf), shares: sharesChange(rows, asOf) };
+  return { ...quarterFigures(rows, asOf), shares: sharesChange(rows, asOf), shareCount: latestShareCount(rows, asOf) };
 }
 
 function quarterFigures(rows, asOf) {
@@ -107,4 +144,4 @@ async function readSecFigures(store, symbol, asOf) {
   return figures(facts.data.filter(r => !bad.has(r.hash)), asOf);
 }
 
-module.exports = { figures, readSecFigures, series, sharesNetOfSplits };
+module.exports = { figures, readSecFigures, series, sharesNetOfSplits, shareFields, verifiedShares };

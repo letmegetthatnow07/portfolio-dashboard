@@ -1,0 +1,17 @@
+{
+  "note": "A public test list chosen for different sectors and share structures. Not a portfolio.",
+  "companies": [
+    {"symbol": "AAPL", "why": "technology"},
+    {"symbol": "MSFT", "why": "software"},
+    {"symbol": "META", "why": "two share classes"},
+    {"symbol": "JPM", "why": "bank"},
+    {"symbol": "XOM", "why": "energy"},
+    {"symbol": "KO", "why": "consumer staples"},
+    {"symbol": "COST", "why": "retail"},
+    {"symbol": "UBER", "why": "transport"},
+    {"symbol": "NFLX", "why": "split within the last two years"},
+    {"symbol": "NOW", "why": "split within the last two years"},
+    {"symbol": "TSM", "why": "ADR, foreign filer"},
+    {"symbol": "ASML", "why": "ADR, foreign filer"}
+  ]
+}

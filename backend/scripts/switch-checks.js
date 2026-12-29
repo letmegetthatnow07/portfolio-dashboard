@@ -8,7 +8,7 @@ const axios = require('axios');
 const { PARAMS } = require('../lib/shared/params');
 const { createStore, client } = require('../lib/evidence-store');
 const { redact } = require('../lib/provider');
-const { series } = require('../lib/sec-figures');
+const { series, readSecFigures, verifiedShares } = require('../lib/sec-figures');
 
 const num = v => typeof v === 'number' && Number.isFinite(v);
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -109,6 +109,22 @@ async function main() {
     if (unread) problems++;
     const at = n => counts.filter(c => c >= n).length;
     out.push('| Names with at least | Count |', '|---|---|', ...[1, 4, need, 12, 16].map(n => `| ${n} quarters | ${at(n)} of ${list.length} |`), ...(unread ? ['', `${unread} names could not be read.`] : []));
+  });
+
+  await step('4. Share counts from SEC filings (before the split check)', async () => {
+    const n = { change: 0, count: 0, sent: 0, agrees: 0 };
+    for (const symbol of list) {
+      const f = await readSecFigures(store, symbol, new Date().toISOString());
+      await wait(PARAMS.providers.finnhub.minGapMs || 2500);
+      let profile = null;
+      try { profile = Number((await axios.get('https://finnhub.io/api/v1/stock/profile2', { params: { symbol, token: process.env.FINNHUB_API_KEY }, timeout: 8000 })).data?.shareOutstanding) || null; } catch (_) { /* counted as not sent */ }
+      if (f.shares) n.change++;
+      if (f.shareCount) n.count++;
+      if (profile) n.sent++;
+      if (verifiedShares(profile, f.shareCount)) n.agrees++;
+    }
+    out.push('| Share data | Names |', '|---|---|', `| SEC: current filed count | ${n.count} of ${list.length} |`, `| SEC: year-on-year change | ${n.change} of ${list.length} |`,
+      `| Finnhub Profile 2: count sent | ${n.sent} of ${list.length} |`, `| Profile 2 agrees with the filed count | ${n.agrees} of ${list.length} |`);
   });
 
   console.log(out.join('\n'));

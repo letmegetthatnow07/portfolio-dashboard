@@ -41,7 +41,7 @@ const { detectShock } = require('../lib/shock');
 const shockRules = require('../lib/shock-rules');
 const history = require('../lib/history-writer');
 const { trackExitRule } = require('../lib/exit-rule');
-const { readSecFigures, sharesNetOfSplits } = require('../lib/sec-figures');
+const { readSecFigures, shareFields, verifiedShares } = require('../lib/sec-figures');
 const { basisId, nextBasis, sameBasis } = require('../lib/score-basis');
 const { classifyListingNotice, applyNotice } = require('../lib/listing-notice');
 
@@ -114,6 +114,7 @@ async function fetchInstrumentType(symbol, finnhubKey) {
       raw:   type,
       name:  res.data?.name   || null,
       industry: res.data?.finnhubIndustry || null,
+      sharesOutstandingM: Number(res.data?.shareOutstanding) || null,   // millions; stored only if it matches the filed count
       expenseRatio: res.data?.expenseRatio != null
         ? parseFloat((res.data.expenseRatio * 100).toFixed(4))
         : null,
@@ -309,18 +310,8 @@ class PriceAnalyzer {
         // EV/FCF: <15 = cheap, 15-25 = fair, >40 = expensive for a compounder
         const evFcf       = (fcfTTM > 0 && evM > 0) ? (evM / fcfTTM) : null;
 
-        const sharesNow  = m.shareOutstanding || m.sharesOutstanding || null;
-        const sharesYoY  = m['52WeekShareChange'] ?? null;
-
         const grossMargin5Y = m.grossMargin5Y != null ? m.grossMargin5Y / 100 : null;
 
-        let dilutionFlag = null;
-        if (sharesYoY != null) {
-          const DP = SCORING_PARAMS.DILUTION_PCT;
-          if (sharesYoY > DP.heavyAbove)       dilutionFlag = 'heavy';
-          else if (sharesYoY > DP.watchAbove)  dilutionFlag = 'watch';
-          else if (sharesYoY < DP.buybackBelow) dilutionFlag = 'buyback';
-        }
 
         // ── Valuation ratios — all from existing Finnhub metric response ──────
         // No additional API calls needed. These fields are in the same /stock/metric response.
@@ -370,8 +361,8 @@ class PriceAnalyzer {
           evFcf,
           marketCapM:    marketCap,
           _grossMargin5Y: grossMargin5Y,
-          dilutionFlag,
-          sharesYoYPct:  sharesYoY,
+          dilutionFlag:  null,   // both filled from filed share counts in the main loop
+          sharesYoYPct:  null,
           // New valuation ratios
           peTTM,
           forwardPE,
@@ -392,7 +383,7 @@ class PriceAnalyzer {
             fcfMarginPct:       fcfMarginKnown ? fcfMarginRaw * 100 : null,
             fcfYieldPct:        fcfYield != null ? (fcfYield * 100) : null,
             evFcf:              evFcf,
-            sharesOutstandingM: sharesNow,
+            sharesOutstandingM: null,
             cashM:      m.cashAndEquivalentsAnnual || 0,
             totalDebtM: m.totalDebtAnnual || 0,
             netMarginPct:   netMarginTTM,
@@ -1564,14 +1555,11 @@ async function updateMarketData() {
           ? { ocf: inMillions(secFigures.ocf), capex: inMillions(secFigures.capex), netIncome: inMillions(secFigures.netIncome), quarterEnd: secFigures.quarterEnd }
           : null;
         if (fundamentals) fundamentals._earningsQualityFlag = earningsQualityFlag;
-        // the provider sends no share change, so the dilution flag comes from filed share counts
-        if (fundamentals && fundamentals.sharesYoY == null && secFigures?.shares) {
-          const DP = SCORING_PARAMS.DILUTION_PCT;
-          let pct = secFigures.shares.pct;
-          // a change large enough to flag may only be a split: confirm against the split history first
-          if (pct > DP.watchAbove || pct < DP.buybackBelow) pct = sharesNetOfSplits(secFigures.shares, await fetchSplits(stock.symbol, secFigures.shares));
-          fundamentals.sharesYoY = pct;
-          fundamentals.dilutionFlag = pct == null ? null : pct > DP.heavyAbove ? 'heavy' : pct > DP.watchAbove ? 'watch' : pct < DP.buybackBelow ? 'buyback' : null;
+        // Share change and dilution flag come from filed counts, net of splits. Unverified splits leave both unknown.
+        if (fundamentals && secFigures) {
+          const splits = secFigures.shares ? await fetchSplits(stock.symbol, secFigures.shares) : null;
+          Object.assign(fundamentals, shareFields(secFigures, splits));
+          if (fundamentals._raw) fundamentals._raw.sharesOutstandingM = verifiedShares(instrumentProfile.sharesOutstandingM, secFigures.shareCount);
         }
 
         // TDZ FIX: maxDrawdown declared before calculateScore to avoid temporal dead zone crash.

@@ -76,6 +76,16 @@ src/shared/params.json (add.qualityObservations, cascade.w3Days, cascade.w4Days)
 - switch-checks counts back-to-back quarters with operating cash flow, capex and revenue.
 - A five-year point-in-time exit back-test needs more than the five filed years now collected; not built.
 
+## Share counts (29 December 2026)
+Source order:
+1. Change over a year: SEC raw tag rows (dei:EntityCommonStockSharesOutstanding, us-gaap:CommonStockSharesOutstanding), each tag against itself; more than params shareTagAgreePoints apart = unknown. Disputed and quarantined rows are excluded. The merged b:sharesOutstanding series is not used here.
+2. Splits: Polygon, always checked; unavailable = unknown.
+3. Current count (shares_outstanding_m): Finnhub Profile 2 (millions), only within profileShareAgreePct of the newest filed count.
+4. Finnhub 52WeekShareChange and the metric share fields are not read.
+shares_yoy_pct and dilution_flag (holding record) come from one percentage. The database has no share-change column.
+Verified coverage: not yet measured. Run share-check.yml (12 public companies, with accession numbers) and switch-checks.yml (step 4, counts only).
+Limitations: multi-class companies may file no company-wide count; foreign filers report yearly, so counts go stale between reports; companyfacts has no dimensional facts; changes over 40% net of splits are unknown; stock dividends not listed as splits read as dilution.
+
 ## Left for integration
 @formula tags and registry entries for the new rules; momentum and volatility display numbers in quant-engine.js.
 

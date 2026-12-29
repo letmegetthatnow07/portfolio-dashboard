@@ -83,3 +83,9 @@ Sector metric and 4 peers, persistence on new data only, ADR conversion, bear-ca
 - Cash-flow margin and persistent burn are noted without a new threshold. Ingest status is read as of the run date.
 - Shared files: registry (MB-THESIS v4, L2-GATE bumped).
 - For Stage 3: add PaymentsToAcquireOtherPropertyPlantAndEquipment LAST in sec-config.json's capex list, so it is used only when the usual fields are absent.
+
+## Share counts: note from the daily engine (29 December 2026)
+Added at the owner's request; nothing in this stage's code was changed.
+- The daily engine's source order and limits are in daily-engine.md, "Share counts". Finnhub 52WeekShareChange was sent for 0 of 47 companies.
+- lib/thesis.js shareRule reads b:sharesOutstanding, which the ingest fills from whichever of the two SEC tags comes first for each date, so a change can compare a cover-page count with a balance-sheet count.
+- Its split guard is params splitJump (50%). A smaller split (5-for-4 is 25%, 4-for-3 is 33%) passes it and reads as BROKEN. Checking the split history (sec-figures.js sharesNetOfSplits) would fix both.
