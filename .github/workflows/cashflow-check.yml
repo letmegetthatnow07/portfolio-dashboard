@@ -1,0 +1,30 @@
+name: Cash flow check
+
+# Read only. Runs when the company list or the check changes on main, or by hand.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/handoff/share-check-companies.json'
+      - 'backend/scripts/cashflow-check.js'
+      - '.github/workflows/cashflow-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+        working-directory: backend
+      - run: node scripts/cashflow-check.js
+        working-directory: backend
+        env:
+          SEC_CONTACT_EMAIL: ${{ secrets.SEC_CONTACT_EMAIL }}
