@@ -44,3 +44,21 @@ analytics.md and storage-decisions.md.
 16. switches.shockRules changes both the daily engine and the screener's sector price reading: show both effects before turning it on.
 17. The screener does not use quota-http.js, so provider caps do not count its calls.
 18. This repository is public and the run summaries and score_history.csv show holdings.
+
+## Recommendations reviewed 30 December 2026: done now and left for later
+Done: provider key and failed-run status in switch-checks and share-check; lib/filed-facts.js (quarantine-aware reader);
+tests/end-to-end.test.js; hand check of the newest full year against company results for KO, RIVN, AMZN and SMCI
+(operating cash flow and capex matched; ASML has no stored quarters and reads as missing).
+
+19. Screener (stage 1) reads financial_facts without removing quarantined rows. Do: use lib/filed-facts.js in
+    multibagger-screen.js. Done when: a quarantined row cannot change a thesis in a fixture.
+20. Share change (stage 1): see item 14. Do: thesis.js uses shareHistory and sharesNetOfSplits from sec-figures.js.
+21. Insiders: see item 1. It changes scores: show before and after and ask the owner first.
+22. Cash flow: see item 2. Only evidence-report.js still uses cashflow.js; the file stays until that report moves.
+23. Provider calls: see items 9 and 17. Screener and SEC calls are not counted. Turn providerQuota on only after both.
+24. Order of jobs relies on clock times (SEC ingest every 3 hours, end of day 22:00, analytics 23:30 UTC) and GitHub can
+    start late. Do: analytics starts from the pipeline's completion (workflow_run), and the daily run reports the age of
+    the last SEC ingest. Done when: a late run cannot make analytics read yesterday's scores as today's.
+25. Dashboard (stage 9): one source per fact. Show the stored score, coverage, gate reasons, cash-flow and share status;
+    never recompute them in the page.
+

@@ -4,6 +4,7 @@
  * Read only, through the store. No row, a disputed row or a quarantined row means missing, never zero.
  */
 const { PARAMS } = require('./shared/params');
+const { readFiledFacts } = require('./filed-facts');
 
 const DAY = 86400000;
 const gap = (a, b) => (Date.parse(b) - Date.parse(a)) / DAY;
@@ -154,15 +155,10 @@ function quarterFigures(rows, asOf) {
 }
 
 async function readSecFigures(store, symbol, asOf) {
-  const [facts, held] = await Promise.all([
-    store.query('financial_facts', { eq: { symbol }, lte: { public_at: asOf } }),
-    store.query('data_quarantine', { eq: { table_name: 'financial_facts' } }),
-  ]);
-  if (facts.state === 'FAILED') return none(facts.reason || 'the filed rows could not be read', 'READ_FAILED');
-  if (facts.state !== 'OK') return none('no filed quarters stored');
-  if (held.state === 'FAILED') return none('the quarantine list could not be read', 'READ_FAILED');
-  const bad = new Set((held.data || []).filter(r => !r.released_at).map(r => r.record_ref));
-  return figures(facts.data.filter(r => !bad.has(r.hash)), asOf);
+  const rows = await readFiledFacts(store, symbol, asOf);
+  if (rows.state === 'FAILED') return none(rows.reason, 'READ_FAILED');
+  if (rows.state !== 'OK') return none('no filed quarters stored');
+  return figures(rows.data, asOf);
 }
 
 module.exports = { figures, readSecFigures, series, sharesNetOfSplits, shareFields, verifiedShares };

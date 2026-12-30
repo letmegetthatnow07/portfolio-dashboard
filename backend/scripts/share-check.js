@@ -31,7 +31,7 @@ async function one(symbol, now) {
   }
   try { profile = Number((await axios.get(`https://finnhub.io/api/v1/stock/profile2?symbol=${symbol}&token=${process.env.FINNHUB_API_KEY}`, { timeout: 8000 })).data?.shareOutstanding) || null; } catch (_) { profile = null; }
   const accession = f.shareCount && rows.find(r => r.concept === f.shareCount.tag && r.period_end === f.shareCount.end)?.accession;
-  return { symbol, filed: f.shareCount, change: f.shares, splits, fields: shareFields(f, splits), profile, verified: verifiedShares(profile, f.shareCount), accession };
+  return { symbol, splitsFailed: !!f.shares && !splits, filed: f.shareCount, change: f.shares, splits, fields: shareFields(f, splits), profile, verified: verifiedShares(profile, f.shareCount), accession };
 }
 
 function table(results) {
@@ -48,7 +48,7 @@ async function main() {
   const now = new Date().toISOString(), results = [];
   let problems = 0;
   for (const { symbol } of list) {
-    try { results.push(await one(symbol, now)); }
+    try { const r = await one(symbol, now); if (r.splitsFailed) problems++; results.push(r); }
     catch (e) { problems++; results.push({ symbol, note: `failed: ${redact(e.message)}` }); }
   }
   const text = table(results);

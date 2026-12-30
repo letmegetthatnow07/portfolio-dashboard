@@ -102,6 +102,11 @@ Limitations: multi-class companies may file no company-wide count; foreign filer
 ## How the parts connect (checked 30 December 2026)
 tests/handoffs.test.js locks: price key and basis shared with analytics; predictions read by outcomes (payload.to); holding fields read by the screener; only the daily engine detects shocks. model_version is daily-engine|paramsVersion|switches on (commit is in the payload).
 
+## Reconciliation and fixes (30 December 2026)
+- Newest full year matched company results: KO 7.408 / 2.112, RIVN -0.779 / 1.710, AMZN 139.514 / 131.819, SMCI -6.810 / 0.162 (bn, operating cash flow / capex).
+- Trailing year usable for 28 of 49 tracked names (stale 2, capex or revenue missing 7, quarters missing 2, none stored 10).
+- switch-checks had no POLYGON_API_KEY, so all 28 split checks failed while the run was green. Fixed; a failed split check now fails the run.
+
 ## Left for integration
 @formula tags and registry entries for the new rules; momentum and volatility display numbers in quant-engine.js.
 

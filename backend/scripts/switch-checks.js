@@ -8,6 +8,7 @@ const axios = require('axios');
 const { PARAMS } = require('../lib/shared/params');
 const { createStore, client } = require('../lib/evidence-store');
 const { redact } = require('../lib/provider');
+const { readFiledFacts } = require('../lib/filed-facts');
 const { getRetrying } = require('./shock-check');   // another check may be using the price provider at the same time
 const { series, readSecFigures, verifiedShares, sharesNetOfSplits } = require('../lib/sec-figures');
 
@@ -123,7 +124,7 @@ async function main() {
     const counts = [];
     let unread = 0;
     for (const symbol of list) {
-      const r = await store.query('financial_facts', { eq: { symbol } });
+      const r = await readFiledFacts(store, symbol);
       if (r.state === 'FAILED') unread++;
       counts.push(r.state === 'OK' ? completeQuarters(r.data) : 0);
     }
@@ -151,6 +152,9 @@ async function main() {
       catch (_) { splits = null; }
       share.push(!splits ? 'unknown: split check failed' : sharesNetOfSplits(f.shares, splits) == null ? 'unknown: change too large to trust' : 'verified');
     }
+    // a check that could not run is a failed run, not a green one
+    const failed = share.filter(x => x === 'unknown: split check failed').length;
+    if (failed) { problems++; out.push(`FAILED: the split history could not be read for ${failed} names.`, ''); }
     const rows = o => Object.entries(o).map(([k, v]) => `| ${k} | ${v} of ${list.length} |`);
     out.push('| Share data | Names |', '|---|---|', ...rows({ 'SEC current count': n.count, 'SEC raw year-on-year change': n.raw, 'Profile 2 count sent': n.sent, 'Profile 2 agrees with the filing': n.agrees }),
       ...rows(tally(share).verified === undefined ? { 'Change after split check: verified': 0 } : {}), ...rows(Object.fromEntries(Object.entries(tally(share)).map(([k, v]) => [`Change after split check: ${k}`, v]))), '',
