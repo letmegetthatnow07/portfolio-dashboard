@@ -9,6 +9,10 @@ on:
       - 'backend/scripts/cashflow-check.js'
       - '.github/workflows/cashflow-check.yml'
   workflow_dispatch:
+    inputs:
+      symbols:
+        description: 'Tickers to check, comma separated (empty = the public test list)'
+        required: false
 
 permissions:
   contents: read
@@ -28,3 +32,4 @@ jobs:
         working-directory: backend
         env:
           SEC_CONTACT_EMAIL: ${{ secrets.SEC_CONTACT_EMAIL }}
+          SYMBOLS: ${{ github.event.inputs.symbols }}
