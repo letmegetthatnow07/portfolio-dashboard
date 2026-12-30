@@ -86,9 +86,21 @@ shares_yoy_pct and dilution_flag (holding record) come from one percentage. The 
 Verified coverage (runs shared by the owner, 29-30 December 2026):
 - switch-checks, 49 tracked names: current filed count 34, year-on-year change 28 (before the split check), Profile 2 sent 47, agrees with the filing 32.
 - share-check, 12 public companies: 9 read and agreed with Profile 2 (AAPL, MSFT, JPM, XOM, KO, COST, UBER, NFLX, NOW). NFLX 10-for-1 and NOW 5-for-1 splits removed correctly (-3.09%, -0.19%). META, TSM and ASML: no usable filed count, so unknown.
-- Hand reconciliation against the filing documents: not yet recorded.
+- Hand reconciliation of share counts against SEC: the owner confirmed they match (30 December 2026).
 - Complete back-to-back quarters (operating cash flow, capex, revenue): 4 or more for 30 of 49 names, 12 or more for 21, 16 or more for 16.
 Limitations: multi-class companies may file no company-wide count; foreign filers report yearly, so counts go stale between reports; companyfacts has no dimensional facts; changes over 40% net of splits are unknown; stock dividends not listed as splits read as dilution.
+
+## Trial accuracy and data audit (30 December 2026)
+- The nightly run of 30 December succeeded; "Data %" read 82-91 for companies without cash flow.
+- Range trial uses the live score's weights (with-insider when filed insider data exists) and needs fcfMarginKnown === true.
+- Share counts: two tags on one date more than params shareCountAgreePct apart = unknown.
+- switch-checks: names by source (holdings, watchlist, screener results), split-adjusted share coverage, trailing-year status by cause.
+- cashflow-check.yml: latest full year against the annual filing for five public companies. secCashFlow stays OFF until the owner has compared them.
+- Gate table shows core data % and the other missing inputs. data_quality snapshots per holding (private); counts only on the run page.
+- Open privacy point: existing run summaries and score_history.csv in this public repository show holdings.
+
+## How the parts connect (checked 30 December 2026)
+tests/handoffs.test.js locks: price key and basis shared with analytics; predictions read by outcomes (payload.to); holding fields read by the screener; only the daily engine detects shocks. model_version is daily-engine|paramsVersion|switches on (commit is in the payload).
 
 ## Left for integration
 @formula tags and registry entries for the new rules; momentum and volatility display numbers in quant-engine.js.

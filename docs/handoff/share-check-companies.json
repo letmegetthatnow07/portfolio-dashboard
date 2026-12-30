@@ -13,5 +13,12 @@
     {"symbol": "NOW", "why": "split within the last two years"},
     {"symbol": "TSM", "why": "ADR, foreign filer"},
     {"symbol": "ASML", "why": "ADR, foreign filer"}
+  ],
+  "cashFlow": [
+    {"symbol": "KO", "why": "mature and profitable"},
+    {"symbol": "RIVN", "why": "cash-burning growth"},
+    {"symbol": "AMZN", "why": "very large capex"},
+    {"symbol": "SMCI", "why": "history of late filings"},
+    {"symbol": "ASML", "why": "foreign filer, euros"}
   ]
 }

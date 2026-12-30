@@ -30,6 +30,17 @@ function inputCoverage(isETF, fundamentals, scoreObj) {
   return +Math.max(0, scoreObj.coverage - (scoreObj.weights.fund || 0) * lost).toFixed(3);
 }
 
+/** Inputs that move the score but carry no weight of their own: "core" coverage can be 100% without them. */
+function otherGaps(isETF, fundamentals) {
+  if (isETF || !fundamentals) return [];
+  const out = [];
+  if (fundamentals.fcfConversionKnown === false) out.push('cash conversion');
+  if (!isNum(fundamentals.fcfYield) && fundamentals.fcfMargin > 0) out.push('cash-flow yield');
+  if (fundamentals.has && fundamentals.has.grossMargin === false) out.push('gross margin');
+  if (!isNum(fundamentals._grossMargin5Y)) out.push('5-year gross margin');
+  return out;
+}
+
 function inputGate({ isETF, fundamentals, scoreObj, marketRegime = 'NORMAL' }) {
   if (scoreObj._8kCriticalOverride) return { definitive: true, reasons: [], coverage: scoreObj.coverage, lo: 0, hi: 0 };
   const reasons = isETF ? [] : requiredMissing(fundamentals).map(x => `missing ${x}`);
@@ -41,7 +52,7 @@ function inputGate({ isETF, fundamentals, scoreObj, marketRegime = 'NORMAL' }) {
   const coverage = inputCoverage(isETF, fundamentals, scoreObj);
   if (!(coverage >= PARAMS.gates.definitive.minCoverage)) reasons.push(`only ${Math.round(100 * coverage)}% of inputs present`);
   if (scoreBand(lo, marketRegime) !== scoreBand(hi, marketRegime)) reasons.push('verdict depends on a missing input');
-  return { definitive: reasons.length === 0, reasons, coverage, lo: +lo.toFixed(2), hi: +hi.toFixed(2) };
+  return { definitive: reasons.length === 0, reasons, coverage, otherGaps: otherGaps(isETF, fundamentals), lo: +lo.toFixed(2), hi: +hi.toFixed(2) };
 }
 
 module.exports = { inputGate, inputCoverage, requiredMissing };

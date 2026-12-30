@@ -263,7 +263,7 @@
       "voluntary": ["voluntar\\w+ (withdraw|transfer)", "transfer (of )?(its |the )?(stock exchange )?listing", "transfer the listing"],
       "cured": ["regained compliance"]
     },
-    "SEC_FIGURES": {"maxAgeDays": 200, "priorYearToleranceDays": 20, "quarterGapDays": [80, 105], "capexExceptionGrowth": 0.2, "strongCashMultiple": 1.5, "maturityWallShare": 0.3, "maturityWatchShare": 0.15, "sharesToleranceDays": 45, "sharesSplitSuspectPct": 40, "shareTags": ["EntityCommonStockSharesOutstanding", "CommonStockSharesOutstanding"], "shareTagAgreePoints": 2, "profileShareAgreePct": 5},
+    "SEC_FIGURES": {"maxAgeDays": 200, "priorYearToleranceDays": 20, "quarterGapDays": [80, 105], "capexExceptionGrowth": 0.2, "strongCashMultiple": 1.5, "maturityWallShare": 0.3, "maturityWatchShare": 0.15, "sharesToleranceDays": 45, "sharesSplitSuspectPct": 40, "shareTags": ["EntityCommonStockSharesOutstanding", "CommonStockSharesOutstanding"], "shareTagAgreePoints": 2, "profileShareAgreePct": 5, "shareCountAgreePct": 1},
     "FUND_WEIGHTS": {"standard": {"roic": 0.4, "fcf": 0.3, "debt": 0.2, "growth": 0.1}, "hypergrowth": {"growth": 0.55, "fcf": 0.15, "roic": 0.15, "debt": 0.15}},
     "MOAT_BLEND": 0.2,
     "REV_BLEND": {"yoy": 0.4, "cagr": 0.6},

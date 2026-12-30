@@ -32,8 +32,15 @@ analytics.md and storage-decisions.md.
 ## Rules for other stages (check they were kept)
 11. Stages 8 and 9 must not serve transcript text while the site and APIs need no login.
 12. Stage 8: write the stock registry on every add, remove and screen; no hard delete of holdings.
-13. The verdict table showed "Data 100%" beside missing fcf_margin and fcf_yield. Check how coverage is counted.
+13. Done (29 December): "Data 100%" beside missing cash flow. Coverage now counts gaps inside fundamentals; other gaps have their own column.
 
 ## Checked, no conflict found
 - Every workflow step that reads the research tables has NEON_DATABASE_URL; no API route reads them yet.
 - Stock cleanup deletes SEC rows only; transcripts, verdict history and prices stay.
+
+## Added 30 December 2026 (daily engine)
+14. Share counts: lib/thesis.js reads the merged b:sharesOutstanding series and only guards splits over 50%. sec-figures.js compares one tag with itself and checks split history. Do: one shared rule. Done when: a 5-for-4 split fixture leaves the thesis INTACT.
+15. multibagger-screen.js and api/portfolio/multibagger.js still read filing_narrative_* keys, which nothing has written since that script was removed. Do: stop reading them.
+16. switches.shockRules changes both the daily engine and the screener's sector price reading: show both effects before turning it on.
+17. The screener does not use quota-http.js, so provider caps do not count its calls.
+18. This repository is public and the run summaries and score_history.csv show holdings.

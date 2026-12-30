@@ -12,6 +12,7 @@ const { factRows } = require('../lib/sec/facts');
 const config = require('../lib/sec/sec-config.json');
 const { figures, shareFields, verifiedShares } = require('../lib/sec-figures');
 const { redact } = require('../lib/provider');
+const { getRetrying } = require('./shock-check');   // another check may be using the price provider at the same time
 
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const millions = v => (v > 0 ? (v / 1e6).toFixed(1) : '-');
@@ -25,7 +26,7 @@ async function one(symbol, now) {
   let splits = null, profile = null;
   if (f.shares) {
     await wait(PARAMS.providers.polygon.minGapMs);
-    try { splits = (await axios.get(`https://api.polygon.io/v3/reference/splits?ticker=${symbol}&execution_date.gt=${f.shares.from}&execution_date.lte=${f.shares.to}&apiKey=${process.env.POLYGON_API_KEY}`, { timeout: 8000 })).data?.results ?? null; }
+    try { splits = (await getRetrying(`https://api.polygon.io/v3/reference/splits?ticker=${symbol}&execution_date.gt=${f.shares.from}&execution_date.lte=${f.shares.to}&apiKey=${process.env.POLYGON_API_KEY}`, { timeout: 8000 })).data?.results ?? null; }
     catch (_) { splits = null; }
   }
   try { profile = Number((await axios.get(`https://finnhub.io/api/v1/stock/profile2?symbol=${symbol}&token=${process.env.FINNHUB_API_KEY}`, { timeout: 8000 })).data?.shareOutstanding) || null; } catch (_) { profile = null; }

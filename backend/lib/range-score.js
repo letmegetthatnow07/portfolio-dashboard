@@ -10,7 +10,8 @@ const { PARAMS, isNum } = require('./shared/params');
 const { scoreBand } = require('./shared/score-band');
 const v = require('./verdict-range');
 
-const PROFILE = 'stock_with_insider';        // fixed by instrument: a failed fetch never changes the weights
+/** The weights the live score used. Filed insider data, which only the trial has, means the with-insider weights. */
+const trialWeights = (scoreObj, form4) => (form4 || !scoreObj.weights ? PARAMS.scoringProfiles.stock_with_insider : scoreObj.weights);
 const c = x => Math.max(0, Math.min(10, x));
 const UNKNOWN = [0, 10];
 const known = x => [x, x];
@@ -22,7 +23,7 @@ const branches = x => (x === null ? [false, true] : [x]);
 function fundPart(f, { capex, sbcMillions }, P) {
   const has = f.has || {}, missing = [];
   const need = (ok, name) => { if (!ok) missing.push(name); return ok; };
-  const hRoic = need(has.roic, 'roic'), hFcf = need(f.fcfMarginKnown !== false, 'fcf_margin'),
+  const hRoic = need(has.roic, 'roic'), hFcf = need(f.fcfMarginKnown === true && isNum(f.fcfMargin), 'fcf_margin'),
     hDe = need(isNum(f.debtToEquity), 'debt_equity'), hGm = need(has.grossMargin, 'gross_margin'),
     h3 = need(has.rev3y, 'revenue_3y'), h1 = need(has.revYoY, 'revenue_yoy'),
     hCapex = need(!!capex, 'sec_cash_flow'), hSbc = need(isNum(sbcMillions), 'sbc');
@@ -150,7 +151,7 @@ function rangeCheck(input) {
     news: { value: input.hasNews ? scoreObj.news : null },
     insider: { value: form4 ? input.form4Score : insiderOk ? scoreObj.insider : null },
   };
-  let p = v.weighted(Object.entries(PARAMS.scoringProfiles[PROFILE]).map(([key, weight]) => ({ key, weight, ...parts[key] })));
+  let p = v.weighted(Object.entries(trialWeights(scoreObj, form4)).map(([key, weight]) => ({ key, weight, ...parts[key] })));
   if (isNum(input.earningsAdj) && input.earningsAdj !== 0) p = v.shiftBy(p, input.earningsAdj);
 
   const out = v.bandVerdict(p, marketRegime);

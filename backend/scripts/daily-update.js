@@ -44,6 +44,7 @@ const { trackExitRule } = require('../lib/exit-rule');
 const { readSecFigures, shareFields, verifiedShares } = require('../lib/sec-figures');
 const { basisId, nextBasis, sameBasis } = require('../lib/score-basis');
 const { classifyListingNotice, applyNotice } = require('../lib/listing-notice');
+const { auditRecord, auditSummary } = require('../lib/data-audit');
 
 const { createClient: createRedisClient }    = require('redis');
 const { createClient: createSupabaseClient } = require('@supabase/supabase-js');
@@ -54,7 +55,7 @@ const SLEEP_BETWEEN_STOCKS_MS = 15000;
 const TODAY = sessionDate();   // New York session date
 const runIssues = [];   // problems collected for the end-of-run report
 const cashRows = [];    // score with and without SEC cash flow
-const gateRows = [];
+const gateRows = [], auditRows = [];
 const rangeRows = [];   // side-by-side verdicts, printed in the run summary
 let saveFailures = 0;   // Redis saves that failed: the run must NOT look successful if scores were calculated but not stored
 
@@ -1253,7 +1254,7 @@ function writeRangeSummary(rows) {
   if (!rows.length) return;
   const text = r => r.verdict ?? (r.state === 'RANGE_SPANS_BANDS' ? `Unclear (${r.atLeast} to ${r.atMost})` : r.state);
   const table = ['### Old and new verdicts (new one is a trial: no live signal uses it)', '',
-    '| Stock | Score today | Band today | New range | New verdict | Data % | Missing | From SEC |', '|---|---|---|---|---|---|---|---|',
+    '| Stock | Score today | Band today | New range | New verdict | Core data % | Missing | From SEC |', '|---|---|---|---|---|---|---|---|',
     ...rows.map(r => `| ${r.symbol} | ${r.current.score.toFixed(2)} | ${r.current.band} | ${r.range ? `${r.range[0].toFixed(2)} to ${r.range[1].toFixed(2)}` : '-'} | ${text(r)} | ${r.coverage == null ? '-' : Math.round(r.coverage * 100)} | ${r.missing.join(', ') || '-'} | ${r.sources || '-'} |`)].join('\n');
   logger.info(`\n${table}`);
   try { if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${table}\n`); }
@@ -1279,12 +1280,15 @@ async function fetchSplits(symbol, { from, to }) {
   } catch (e) { logger.warn(`  Split history unavailable for ${symbol}: ${sanitizeMsg(e.message)}`); return null; }
 }
 
+/** Changes only when the method does: the parameter version plus any switch that is on. */
+const modelVersion = () => ['daily-engine', PARAMS.paramsVersion, ...Object.keys(PARAMS.switches).filter(k => PARAMS.switches[k] === true).sort()].join('|');
+
 /** Which stocks lack the data for a verdict, and why. */
 function writeGateSummary(rows) {
   if (!rows.length) return;
   const table = [`### Not enough data for a verdict (strict rule is ${PARAMS.switches.strictInputs ? 'ON: these were held' : 'OFF: these were still rated'})`, '',
-    '| Stock | Score | Could be | Data % | Why |', '|---|---|---|---|---|',
-    ...rows.map(r => `| ${r.symbol} | ${r.total.toFixed(2)} | ${r.lo} to ${r.hi} | ${Math.round(100 * r.coverage)} | ${r.reasons.join('; ')} |`)].join('\n');
+    '| Stock | Score | Could be | Core data % | Why | Also missing |', '|---|---|---|---|---|---|',
+    ...rows.map(r => `| ${r.symbol} | ${r.total.toFixed(2)} | ${r.lo} to ${r.hi} | ${Math.round(100 * r.coverage)} | ${r.reasons.join('; ')} | ${r.otherGaps?.join(', ') || '-'} |`)].join('\n');
   logger.info(`\n${table}`);
   try { if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${table}\n\n`); }
   catch (e) { logger.warn(`Could not write the run summary: ${e.message}`); }
@@ -1712,6 +1716,10 @@ async function updateMarketData() {
         const gate = inputGate({ isETF: instrumentIsETF, fundamentals, scoreObj, marketRegime });
         const scoreGate = { definitive: gate.definitive, held: PARAMS.switches.strictInputs && !gate.definitive, reasons: gate.reasons, coverage: gate.coverage };
         if (!gate.definitive) gateRows.push({ symbol: stock.symbol, total: scoreObj.total, ...gate });
+        // data-quality audit: names stay in the database, only counts reach the public run page
+        const audit = auditRecord({ isETF: instrumentIsETF, fundamentals, technicals, ratings, insiderData, secFigures, gate });
+        auditRows.push(audit);
+        await createStore(supabase).saveSnapshot({ kind: 'data_quality', symbol: stock.symbol, as_of: `${TODAY}T00:00:00Z`, payload: audit });
         if (scoreGate.held) {
           // Keep the last good score and write no history: an incomplete day must not feed the warning windows.
           logger.warn(`  ⛔ ${stock.symbol}: no verdict (${gate.reasons.join('; ')})`);
@@ -1873,8 +1881,8 @@ async function updateMarketData() {
         run.require(await history.savePriceHistory(supabase, stock.symbol, technicals.historyAsc), `prices ${stock.symbol}`);
         if (stock.signal !== action) {   // one prediction each time the verdict changes
           run.require(await history.savePrediction(supabase, {
-            symbol: stock.symbol, as_of: `${TODAY}T00:00:00Z`, model_version: process.env.GITHUB_SHA || 'local', params_version: PARAMS.paramsVersion,
-            payload: { from: stock.signal ?? null, to: action, price: priceData.price, score: scoreObj.total, coverage: scoreObj.coverage, missing: scoreObj.missing,
+            symbol: stock.symbol, as_of: `${TODAY}T00:00:00Z`, model_version: modelVersion(), params_version: PARAMS.paramsVersion,
+            payload: { commit: process.env.GITHUB_SHA || null, from: stock.signal ?? null, to: action, price: priceData.price, score: scoreObj.total, coverage: scoreObj.coverage, missing: scoreObj.missing,
               parts: { fund: scoreObj.fund, tech: scoreObj.tech, rating: scoreObj.rating, news: scoreObj.news, insider: scoreObj.insider }, shock: shock.active ? shock.type : null },
           }), `prediction ${stock.symbol}`);
         }
@@ -2020,6 +2028,11 @@ async function updateMarketData() {
     if (finished.status !== 'COMPLETE') runIssues.push(`run record incomplete: ${finished.problems.join('; ')}`);
 
     writeGateSummary(gateRows);
+      const held = await createStore(supabase).query('data_quarantine', {});
+      const audit = auditSummary(auditRows, held.state === 'FAILED' ? null : (held.data || []).filter(r => !r.released_at).length);
+      logger.info(`\n${audit}`);
+      try { if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${audit}\n\n`); }
+      catch (e) { logger.warn(`Could not write the run summary: ${e.message}`); }
 
     writeRangeSummary(rangeRows);
     writeCashSummary(cashRows);

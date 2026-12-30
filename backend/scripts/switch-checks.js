@@ -8,7 +8,8 @@ const axios = require('axios');
 const { PARAMS } = require('../lib/shared/params');
 const { createStore, client } = require('../lib/evidence-store');
 const { redact } = require('../lib/provider');
-const { series, readSecFigures, verifiedShares } = require('../lib/sec-figures');
+const { getRetrying } = require('./shock-check');   // another check may be using the price provider at the same time
+const { series, readSecFigures, verifiedShares, sharesNetOfSplits } = require('../lib/sec-figures');
 
 const num = v => typeof v === 'number' && Number.isFinite(v);
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -51,16 +52,34 @@ function completeQuarters(rows) {
   return best;
 }
 
+/** Every tracked name with where it is listed. The screener's candidates are the watchlist and the holdings. */
+function universe(portfolio, watchlist, screen) {
+  const held = new Set((portfolio?.stocks || []).map(s => s.symbol));
+  const watched = new Set((watchlist?.entries || []).map(s => s.symbol));
+  const screened = new Set([...Object.keys(screen?.portfolio || {}), ...Object.keys(screen?.watchlist || {})]);
+  const all = [...new Set([...held, ...watched, ...screened])].filter(Boolean);
+  return {
+    all,
+    counts: {
+      'Holdings': held.size, 'Watchlist': watched.size, 'In both': [...held].filter(s => watched.has(s)).length,
+      'Screener results': screened.size, 'Only in screener results': [...screened].filter(s => !held.has(s) && !watched.has(s)).length,
+      'Unique names checked': all.length,
+    },
+  };
+}
+
 async function symbols() {
   const { createClient } = require('redis');
   const redis = createClient({ url: process.env.REDIS_URL });
   redis.on('error', () => {});
   await redis.connect();
   try {
-    const [p, w] = [await redis.get('portfolio'), await redis.get('watchlist')];
-    return [...new Set([...(JSON.parse(p || '{}').stocks || []), ...(JSON.parse(w || '{}').entries || [])].map(s => s.symbol))];
+    const read = async key => JSON.parse((await redis.get(key)) || '{}');
+    return universe(await read('portfolio'), await read('watchlist'), await read('multibagger_screen'));
   } finally { await redis.quit(); }
 }
+
+const tally = list => list.reduce((c, k) => ({ ...c, [k]: (c[k] || 0) + 1 }), {});
 
 async function main() {
   const out = ['### Switch checks', ''];
@@ -80,7 +99,9 @@ async function main() {
   });
 
   await step('2. What the data provider sends (funds and ETFs left out)', async () => {
-    list = await symbols();
+    const u = await symbols();
+    list = u.all;
+    out.push('| Source | Names |', '|---|---|', ...Object.entries(u.counts).map(([k, v]) => `| ${k} | ${v} |`), '');
     const counts = {};
     let companies = 0, failed = 0;
     for (const symbol of list) {
@@ -111,20 +132,29 @@ async function main() {
     out.push('| Names with at least | Count |', '|---|---|', ...[1, 4, need, 12, 16].map(n => `| ${n} quarters | ${at(n)} of ${list.length} |`), ...(unread ? ['', `${unread} names could not be read.`] : []));
   });
 
-  await step('4. Share counts from SEC filings (before the split check)', async () => {
-    const n = { change: 0, count: 0, sent: 0, agrees: 0 };
+  await step('4. Final usable figures from SEC filings', async () => {
+    const n = { count: 0, raw: 0, sent: 0, agrees: 0 }, share = [], cash = [];
     for (const symbol of list) {
       const f = await readSecFigures(store, symbol, new Date().toISOString());
+      cash.push(f.ttm.code);
       await wait(PARAMS.providers.finnhub.minGapMs || 2500);
       let profile = null;
       try { profile = Number((await axios.get('https://finnhub.io/api/v1/stock/profile2', { params: { symbol, token: process.env.FINNHUB_API_KEY }, timeout: 8000 })).data?.shareOutstanding) || null; } catch (_) { /* counted as not sent */ }
-      if (f.shares) n.change++;
       if (f.shareCount) n.count++;
       if (profile) n.sent++;
       if (verifiedShares(profile, f.shareCount)) n.agrees++;
+      if (!f.shares) { share.push(f.sharesReason === 'conflict' ? 'unknown: tags conflict' : `unknown: SEC data ${f.sharesReason}`); continue; }
+      n.raw++;
+      await wait(PARAMS.providers.polygon.minGapMs);
+      let splits = null;
+      try { splits = (await getRetrying('https://api.polygon.io/v3/reference/splits', { params: { ticker: symbol, 'execution_date.gt': f.shares.from, 'execution_date.lte': f.shares.to, apiKey: process.env.POLYGON_API_KEY }, timeout: 8000 })).data?.results ?? null; }
+      catch (_) { splits = null; }
+      share.push(!splits ? 'unknown: split check failed' : sharesNetOfSplits(f.shares, splits) == null ? 'unknown: change too large to trust' : 'verified');
     }
-    out.push('| Share data | Names |', '|---|---|', `| SEC: current filed count | ${n.count} of ${list.length} |`, `| SEC: year-on-year change | ${n.change} of ${list.length} |`,
-      `| Finnhub Profile 2: count sent | ${n.sent} of ${list.length} |`, `| Profile 2 agrees with the filed count | ${n.agrees} of ${list.length} |`);
+    const rows = o => Object.entries(o).map(([k, v]) => `| ${k} | ${v} of ${list.length} |`);
+    out.push('| Share data | Names |', '|---|---|', ...rows({ 'SEC current count': n.count, 'SEC raw year-on-year change': n.raw, 'Profile 2 count sent': n.sent, 'Profile 2 agrees with the filing': n.agrees }),
+      ...rows(tally(share).verified === undefined ? { 'Change after split check: verified': 0 } : {}), ...rows(Object.fromEntries(Object.entries(tally(share)).map(([k, v]) => [`Change after split check: ${k}`, v]))), '',
+      '| Trailing-year cash flow (what secCashFlow would use) | Names |', '|---|---|', ...rows(tally(cash)));
   });
 
   console.log(out.join('\n'));
@@ -132,5 +162,5 @@ async function main() {
   process.exit(problems ? 1 : 0);
 }
 
-module.exports = { fields, limiter, completeQuarters };
+module.exports = { fields, limiter, completeQuarters, universe };
 if (require.main === module) main().catch(e => { console.error(redact(e.message)); process.exit(1); });
