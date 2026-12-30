@@ -1,5 +1,5 @@
 {
-  "version": 4,
+  "version": 5,
   "note": "Kill criteria from the build plan (Stage 1). Trial: they change no verdict. Nothing here names a company.",
   "maxFactAgeDays": 200,
   "grossMargin": {
@@ -8,8 +8,7 @@
     "breachQuarters": 2
   },
   "shareCount": {
-    "maxYearlyIncrease": 0.05,
-    "splitJump": 0.5
+    "maxYearlyIncrease": 0.05
   },
   "interestCover": {
     "minimum": 3

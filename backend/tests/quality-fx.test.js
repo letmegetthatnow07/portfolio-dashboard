@@ -24,8 +24,8 @@ t(gate(4.0, 4.0, { quality_signal: 'SELL', ...gaps }).state === 'FAIL', 'a sell 
 const src = fs.readFileSync(path.join(__dirname, '../scripts/multibagger-screen.js'), 'utf8');
 const body = src.slice(src.indexOf('  async function usdRate('), src.indexOf('  /** Is the US line an ADR'));
 const AT = '2026-12-28T12:00:00.000Z', ago = n => new Date(Date.parse(AT.slice(0, 10)) - n * 86400000).toISOString().slice(0, 10);
-const rate = (currency, { age = 3, value = '1.35', key = 'k', reply } = {}) => new Function('FX', 'process', 'fxCache', 'fetch', 'RUN_AT', 'DAY', 'AbortSignal', `${body}; return usdRate;`)(
-  FX, { env: { FRED_API_KEY: key } }, new Map(), reply || (async () => ({ ok: true, json: async () => ({ observations: [{ date: ago(0), value: '.' }, { date: ago(age), value }] }) })), AT, 86400000, AbortSignal)(currency);
+const rate = (currency, { age = 3, value = '1.35', key = 'k', reply } = {}) => new Function('FX', 'process', 'fxCache', 'transport', 'RUN_AT', 'DAY', 'AbortSignal', `${body}; return usdRate;`)(
+  FX, { env: { FRED_API_KEY: key } }, new Map(), { request: reply || (async () => ({ ok: true, json: async () => ({ observations: [{ date: ago(0), value: '.' }, { date: ago(age), value }] }) })) }, AT, 86400000, AbortSignal)(currency);
 (async () => {
   t(Math.abs((await rate('CAD')).rate - 1 / 1.35) < 1e-12, 'CAD is quoted per dollar, so it is inverted');
   t(Math.abs((await rate('MXN', { value: '20' })).rate - 0.05) < 1e-12, 'MXN inverted');

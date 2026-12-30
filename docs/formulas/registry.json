@@ -1438,7 +1438,7 @@
   },
   {
    "id": "L2-SECFUND",
-   "version": 2,
+   "version": 3,
    "name": "assessSectorFundamentals",
    "statement": "peer revenue growth state",
    "inputs": "peer metrics, history",
@@ -1460,20 +1460,23 @@
        },
        {
         "revenueGrowthQuarterlyYoy": 15
+       },
+       {
+        "revenueGrowthQuarterlyYoy": 15
        }
       ]
      ],
      "expected": {
       "label": "OK",
-      "sig": "[\"0.1,,\",\"0.15,,\",\"0.2,,\"]",
+      "sig": "[\"0.1,,\",\"0.15,,\",\"0.15,,\",\"0.2,,\"]",
       "rawBroken": false,
       "unconfirmedBreak": false,
       "medRevYoY": 0.15,
       "medEpsYoY": null,
       "medFwdEps": null,
       "revision": null,
-      "n": 3,
-      "validRev": 3,
+      "n": 4,
+      "validRev": 4,
       "validEps": 0,
       "validFwd": 0
      }
@@ -2238,7 +2241,7 @@
   },
   {
    "id": "MB-THESIS",
-   "version": 4,
+   "version": 5,
    "name": "evaluateThesis",
    "statement": "Kill criteria from stored SEC facts and the screen result (trial)",
    "inputs": "financial_facts rows, screen result, asOf, filing flags and ingest status; thresholds in config/thesis-rules.json",
@@ -2283,7 +2286,7 @@
        {
         "id": "share_count",
         "state": "UNVERIFIED",
-        "detail": "no recent share count"
+        "detail": "filed share counts are not comparable"
        },
        {
         "id": "interest_cover",
@@ -2309,7 +2312,7 @@
       "notChecked": [
        "ifrs_going_concern"
       ],
-      "rulesVersion": 4,
+      "rulesVersion": 5,
       "asOf": "2026-12-27"
      }
     }
@@ -2451,6 +2454,11 @@
    "module": "lib/multibagger",
    "function": "sectorViewFor",
    "reason": "picks which companies form a comparison group; calculates no figure"
+  },
+  {
+   "module": "lib/multibagger",
+   "function": "setTransport",
+   "reason": "chooses how outside calls are made; calculates nothing"
   }
  ]
 }

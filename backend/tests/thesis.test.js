@@ -11,11 +11,11 @@ const healthy = over => {
   const d = { revenue: [110, 110, 110, 110, 100, 100, 100, 100, 100, 100], gross: flat(60), /* margin, percent */ ocf: flat(20), capex: flat(5), op: flat(30), int: flat(1), ...over };
   return [...q('q:revenue', d.revenue), ...q('q:grossProfit', d.gross.map((m, i) => m * d.revenue[i] / 100)), ...q('q:ocf', d.ocf), ...q('q:capex', d.capex),
     ...q('q:operatingIncome', d.op), ...q('q:interestExpense', d.int),
-    { concept: 'b:sharesOutstanding', value: d.sharesNow || 101, unit: 'shares', state: 'OK', period_end: ends[0], public_at: ends[0] },
-    { concept: 'b:sharesOutstanding', value: 100, unit: 'shares', state: 'OK', period_end: ends[4], public_at: ends[4] }];
+    { concept: 'CommonStockSharesOutstanding', value: d.sharesNow || 101, unit: 'shares', state: 'OK', period_end: ends[0], public_at: ends[0] },
+    { concept: 'CommonStockSharesOutstanding', value: 100, unit: 'shares', state: 'OK', period_end: ends[4], public_at: ends[4] }];
 };
 const screen = { qualityGate: { state: 'PASS' }, thesis: { brokenReasons: [] } };
-const covered = { statuses: [{ as_of: '2026-11-05T00:00:00Z', payload: { state: 'OK' } }], snapshots: [{ as_of: '2026-11-05T00:00:00Z', payload: { form: '10-Q', accession: 'a', url: 'u', flags: [] } }] };
+const covered = { splits: [], statuses: [{ as_of: '2026-11-05T00:00:00Z', payload: { state: 'OK' } }], snapshots: [{ as_of: '2026-11-05T00:00:00Z', payload: { form: '10-Q', accession: 'a', url: 'u', flags: [] } }] };
 const get = (over, s = screen) => evaluateThesis(healthy(over), s, AS, covered);
 const of = (r, id) => r.rules.find(x => x.id === id).state;
 
@@ -102,5 +102,26 @@ const ifrs = [
 for (const [sentence, want] of ifrs) t(classifyGoingConcern(sentence) === want, `IFRS ${want}: ${sentence.slice(0, 50)}`, classifyGoingConcern(sentence));
 t(gc([snap('10-K', flag(doubt), '2026-03-01'), snap('10-Q', [], '2026-11-05')]).state === 'NOT_FOUND', 'a newer report replaces an older warning');
 
+const eur = healthy({}).map(x => (x.concept === 'q:capex' || x.concept === 'q:interestExpense' ? { ...x, unit: 'EUR' } : x));
+const mixed = evaluateThesis(eur, screen, AS, covered).rules;
+t(mixed.find(x => x.id === 'free_cash_turned_negative').state === 'INSUFFICIENT_HISTORY' && mixed.find(x => x.id === 'interest_cover').state === 'UNVERIFIED', 'two currencies are never combined');
+const share = (over, splits, rows = healthy(over)) => evaluateThesis(rows, screen, AS, { ...covered, splits }).rules.find(x => x.id === 'share_count');
+t(share({ sharesNow: 125 }, [{ split_from: 4, split_to: 5 }]).state === 'INTACT', 'a 5-for-4 split is not dilution');
+t(share({ sharesNow: 125 }, []).state === 'BROKEN' && share({}, null).state === 'UNVERIFIED', 'no split: dilution; splits unknown: unverified');
+const mixedTags = healthy({}).map(x => (x.concept === 'CommonStockSharesOutstanding' && x.period_end === ends[4] ? { ...x, concept: 'EntityCommonStockSharesOutstanding' } : x));
+t(share({}, [], mixedTags).state === 'UNVERIFIED', 'two kinds of share count are never compared');
+// a quarantined row must not be able to change a thesis
+(async () => {
+  const good = healthy({}).map((r, i) => ({ ...r, hash: `h${i}` }));
+  const bad = { concept: 'q:revenue', value: 1, unit: 'USD', state: 'OK', period_end: ends[0], public_at: '2026-12-01T00:00:00Z', hash: 'bad' };
+  const store = held => ({ query: async table => (table === 'financial_facts' ? { state: 'OK', data: [...good, bad] } : { state: held.length ? 'OK' : 'MISSING', data: held }) });
+  const { readFiledFacts } = require('../lib/filed-facts');
+  const read = async held => evaluateThesis((await readFiledFacts(store(held), 'X')).data, screen, AS, covered).state;
+  t(await read([]) === 'BROKEN' && await read([{ record_ref: 'bad' }]) === 'INTACT', 'quarantined row is ignored');
+  t(/readFiledFacts\(evidence, symbol\)/.test(require('fs').readFileSync(require('path').join(__dirname, '../scripts/multibagger-screen.js'), 'utf8')), 'the screener reads through it');
+  finish();
+})();
+function finish() {
 console.log(fail ? `FAILED ${fail}` : `OK: ${pass} thesis tests passed`);
 process.exit(fail ? 1 : 0);
+}

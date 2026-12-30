@@ -171,6 +171,8 @@ function confirmedBreak(readings) {
  * Forward expectation (needs forwardPE) and realised growth are kept SEPARATE and never substituted for each other.
  * Fewer than 3 valid revenue readings = UNKNOWN (never "OK").
  */
+const MIN_VALID_PEERS = 4;                                   // plan, Stage 1
+
 function assessSectorFundamentals(metrics, history = [], opts = {}) {
   const rows = (metrics || []).map(m => {
     const p = (...k) => { const v = num(m, ...k); return v == null ? null : v / 100; };
@@ -186,20 +188,20 @@ function assessSectorFundamentals(metrics, history = [], opts = {}) {
   const validEps = rows.filter(r => r.epsReal != null).length;
   const validFwd = rows.filter(r => r.fwdEps != null).length;
   const counts = { n: rows.length, validRev, validEps, validFwd };
-  if (validRev < 3) return { label: 'UNKNOWN', rawBroken: false, medRevYoY: null, medEpsYoY: null, medFwdEps: null, revision: null, ...counts };
+  if (validRev < MIN_VALID_PEERS) return { label: 'UNKNOWN', rawBroken: false, medRevYoY: null, medEpsYoY: null, medFwdEps: null, revision: null, ...counts };
   const medRevYoY = median(rows.map(r => r.revYoY));
-  const medEpsYoY = validEps >= 3 ? median(rows.map(r => r.epsReal)) : null;
-  const medFwdEps = validFwd >= 3 ? median(rows.map(r => r.fwdEps)) : null;
+  const medEpsYoY = validEps >= MIN_VALID_PEERS ? median(rows.map(r => r.epsReal)) : null;
+  const medFwdEps = validFwd >= MIN_VALID_PEERS ? median(rows.map(r => r.fwdEps)) : null;
   // revision trend: change in the forward expectation vs a snapshot >= 21 days old (same measure only)
   const clock = opts.asOf ? Date.parse(opts.asOf) : Date.now();
   const old = [...history].reverse().find(h => clock - new Date(h.asOf).getTime() >= 21 * DAY_MS);
   const revision = old && medFwdEps != null && old.medFwdEps != null ? medFwdEps - old.medFwdEps : null;
   // a cyclical group can contract for a while without losing its long-term runway: it needs a deeper, corroborated contraction
   const cyc = !!opts.cyclical;
-  const revBreak = cyc ? medRevYoY < -0.05 && (medEpsYoY == null || medEpsYoY < 0) : medRevYoY < 0;
+  const revBreak = cyc ? medRevYoY < -0.05 && medEpsYoY != null && medEpsYoY < 0 : medRevYoY < 0;
   const rawBroken =
     revBreak ||
-    (medEpsYoY != null && medEpsYoY < 0 && (medFwdEps == null || medFwdEps < 0.02) && !cyc) ||
+    (medEpsYoY != null && medEpsYoY < 0 && medFwdEps != null && medFwdEps < 0.02 && !cyc) ||
     (revision != null && revision < -0.06 && medFwdEps != null && medFwdEps < 0.08 && !cyc);
   // A sell-worthy break must hold on THREE readings built from DIFFERENT inputs (new filing or new estimate).
   // A rerun of unchanged figures keeps WEAK but cannot confirm. Stored readings may be at most 35 days apart.
@@ -313,10 +315,14 @@ function requiredG0(project) {
 }
 
 // ── Data fetch ───────────────────────────────────────────────────────────────
+// How outside calls are made. The screener installs a paced, counted one; everything else uses fetch directly.
+let transport = (url, init) => fetch(url, init);
+const setTransport = fn => { transport = fn; };
+
 async function finnhub(path, params, token, tries = 3) {
   const qs = new URLSearchParams({ ...params, token }).toString();
   for (let i = 1; i <= tries; i++) {
-    const res = await fetch(`https://finnhub.io/api/v1${path}?${qs}`, { signal: AbortSignal.timeout(10000) });
+    const res = await transport(`https://finnhub.io/api/v1${path}?${qs}`, { signal: AbortSignal.timeout(10000) });
     if (res.status === 429 && i < tries) { await sleep(2000 * i); continue; }
     if (!res.ok) throw new Error(`Finnhub ${path} HTTP ${res.status}`); // never include the URL (token)
     return res.json();
@@ -390,7 +396,7 @@ async function fetchEstimates(symbol, fmpKey) {
   ];
   for (const url of urls) {
     try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(10000) });
+      const res = await transport(url, { signal: AbortSignal.timeout(10000) });
       if (!res.ok) continue;
       const out = parseEstimates(await res.json());
       if (out) return out;
@@ -400,7 +406,7 @@ async function fetchEstimates(symbol, fmpKey) {
 }
 /** Fallback when Finnhub has no P/E or P/S, and a finer industry label than Finnhub's generic ones. Never logs the URL (key). */
 async function fetchFmpProfileRatios(symbol, key, needRatios) {
-  const get = async url => { try { const r = await fetch(url, { signal: AbortSignal.timeout(10000) }); if (!r.ok) return null; const j = await r.json(); return Array.isArray(j) ? j[0] : j; } catch (_) { return null; } };
+  const get = async url => { try { const r = await transport(url, { signal: AbortSignal.timeout(10000) }); if (!r.ok) return null; const j = await r.json(); return Array.isArray(j) ? j[0] : j; } catch (_) { return null; } };
   const q = `symbol=${encodeURIComponent(symbol)}&apikey=${key}`;
   const [prof, ratios] = await Promise.all([get(`https://financialmodelingprep.com/stable/profile?${q}`), needRatios ? get(`https://financialmodelingprep.com/stable/ratios-ttm?${q}`) : Promise.resolve(null)]);
   const pos = v => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null);
@@ -441,7 +447,7 @@ async function fetchInputs(symbol, token, fmpKey = null, known = null, at = null
 // ── Price bars: Polygon first, FMP as fallback ───────────────────────────────
 async function polygonBars(sym, key, timeoutMs = 12000) {
   const end = new Date(), start = new Date(Date.now() - 400 * DAY_MS);   // ~275 sessions: enough for a 12-month aligned return
-  const res = await fetch(`https://api.polygon.io/v2/aggs/ticker/${sym}/range/1/day/${iso(start)}/${iso(end)}?adjusted=true&sort=asc&limit=500&apiKey=${key}`, { signal: AbortSignal.timeout(timeoutMs) });
+  const res = await transport(`https://api.polygon.io/v2/aggs/ticker/${sym}/range/1/day/${iso(start)}/${iso(end)}?adjusted=true&sort=asc&limit=500&apiKey=${key}`, { signal: AbortSignal.timeout(timeoutMs) });
   if (!res.ok) throw new Error(`Polygon ${sym} HTTP ${res.status}`);
   return ((await res.json()).results || []).map(r => ({ c: r.c, t: r.t }));
 }
@@ -453,7 +459,7 @@ async function fmpBars(sym, key, timeoutMs = 12000) {
   ];
   for (const url of urls) {
     try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+      const res = await transport(url, { signal: AbortSignal.timeout(timeoutMs) });
       if (!res.ok) continue;
       const j = await res.json();
       const rows = Array.isArray(j) ? j.map(r => ({ c: r.price ?? r.close, d: r.date })) : (j.historical || []).map(r => ({ c: r.close, d: r.date }));
@@ -1033,7 +1039,7 @@ function scoreWithCoverage(parts, penalty = 0) {
 }
 
 module.exports = {
-  confirmedBreak, scoreWithCoverage,
+  confirmedBreak, scoreWithCoverage, setTransport,
   peersWithout, sectorViewFor,
   earningsSignature, sectorKeyFor, classifyIndustry: industry.classifyIndustry, INDUSTRY_PROFILES: industry.PROFILES, PEER_GROUPS: industry.PEER_GROUPS,
   constituentsFor: key => industry.constituentsFor(key, SECTOR_CONSTITUENTS), priceEtfFor: industry.priceEtfFor, isCyclicalKey: key => industry.isCyclicalKey(key, CYCLICAL_ETFS),

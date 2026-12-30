@@ -38,7 +38,7 @@ Fixtures record what the code does today. They catch change; they do not prove a
 | L2-SECETF v1 | sector ETF from industry labels | lib/multibagger.sectorEtfFor | 1 | null |
 | L2-SECKEY v1 | peer group or sector ETF from labels | lib/multibagger.sectorKeyFor | 1 | null |
 | L2-SECPRICE v1 | sector ETF trend against SPY | lib/multibagger.assessSectorPrice | 1 | not ok when short |
-| L2-SECFUND v2 | peer revenue growth state | lib/multibagger.assessSectorFundamentals | 1 | unknown label |
+| L2-SECFUND v3 | peer revenue growth state | lib/multibagger.assessSectorFundamentals | 1 | unknown label |
 | L2-SECCOMB v1 | price and fundamental sector states combined | lib/multibagger.combineSector | 1 | unknown |
 | L2-TIMING v1 | entry timing from weekly closes | lib/multibagger.timingOverlay | 1 | null when short |
 | L2-DE v1 | debt to equity from provider metrics | lib/multibagger.readDebtToEquity | 1 | null |
@@ -82,6 +82,6 @@ Fixtures record what the code does today. They catch change; they do not prove a
 Formulas written inline in the scripts, ingested fields and analytics. See docs/handoff/stage-00.md.
 | MB-COVERAGE v1 | Layer 2 score with missing weight kept (proven and highest possible) | lib/multibagger.scoreWithCoverage | Stage 1 | weight stays in the denominator |
 | MB-BREAK v1 | Sector break confirmed by three distinct readings | lib/multibagger.confirmedBreak | Stage 1 | false |
-| MB-THESIS v4 | Kill criteria from stored SEC facts (trial) | lib/thesis.evaluateThesis | Stage 1 | UNVERIFIED |
+| MB-THESIS v5 | Kill criteria from stored SEC facts (trial) | lib/thesis.evaluateThesis | Stage 1 | UNVERIFIED |
 | MB-SALES v1 | Whether stored filings show sales | lib/thesis.salesEvidence | Stage 1 | UNKNOWN |
 | MB-GOINGCONCERN v1 | Reads a stored going-concern sentence | lib/thesis.classifyGoingConcern | Stage 1 | UNVERIFIED |

@@ -90,3 +90,21 @@ Added at the owner's request; nothing in this stage's code was changed.
 - lib/thesis.js shareRule reads b:sharesOutstanding, which the ingest fills from whichever of the two SEC tags comes first for each date, so a change can compare a cover-page count with a balance-sheet count.
 - Its split guard is params splitJump (50%). A smaller split (5-for-4 is 25%, 4-for-3 is 33%) passes it and reads as BROKEN. Checking the split history (sec-figures.js sharesNetOfSplits) would fix both.
 - Measured on 49 tracked names: a filed year-on-year share change exists for 28; current filed count for 34.
+
+## Part 14: sign-off state (30 December 2026)
+Plan items (13): 9 done, 2 built but awaiting evidence, 1 partial, 1 outside Stage 1.
+| Item | State |
+|---|---|
+| AI removal; coverage; price-ready; break persistence; bear and solver tests; one clock; label cache | Done |
+| Sector test | Done: one measure, company excluded, 4 valid peers, missing earnings never breaks. Lists keep five names (owner's decision) |
+| Thesis rules | Built, trial. Not yet reconciled with filings |
+| Shock handling | Built, switch off. No historical replay of screener verdicts |
+| Foreign companies | Partial: ADR ratios have no verified source; currency conversion is a trial |
+| Share-change field | In daily-update.js (Stage 2): Finnhub field unconfirmed |
+
+Stage 2's open items handled here: 14/20 (one share rule), 15 (screener no longer reads filing_narrative keys), 17 (screener calls go through quota-http via lib/screen-transport.js, paced to the params cap), 19 (filed-facts reader).
+
+Not counted yet: SEC calls (own throttle) and dashboard API calls (Stage 8).
+Switches: all unchanged. Before this stage is signed off: thesis reconciliation, a before/after screen table, and one full run with providerQuota on.
+Needs the owner: exit P/E values 15, 1.2, 14, 35 are written in multibagger.js (fairExitPE); moving them to params.json is a shared-file change. switches.sectorPriceTwoReadings has no implementation.
+Workflow timing (not Stage 1 files): scheduled runs start 3 to 7 hours late. A daily run delayed past midnight New York is skipped as incomplete. analytics.yml relies on clock order (open item 24).

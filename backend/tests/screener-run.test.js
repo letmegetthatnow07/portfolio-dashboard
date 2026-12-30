@@ -16,7 +16,7 @@ const redis = { createClient: () => ({ on() {}, async connect() {}, async get(k)
 const axios = { get: async () => { const e = new Error('offline'); e.response = { status: 404 }; throw e; } };
 const sb = { createClient: () => ({ from: table => { const q = { then: (ok) => ok({ data: [], error: null }) };
   for (const k of ['select', 'eq', 'order', 'range', 'gte', 'lte', 'in', 'limit', 'insert']) q[k] = () => q;
-  q.upsert = rows => { if (table !== 'multibagger_results') return q; console.log('UPSERT ' + JSON.stringify(rows.map(r => r.symbol + ':' + r.source)));
+  q.upsert = rows => { if (table === 'theses') console.log('THESES ' + rows.map(r => r.symbol).join()); if (table !== 'multibagger_results') return q; console.log('UPSERT ' + JSON.stringify(rows.map(r => r.symbol + ':' + r.source)));
     return Promise.resolve({ error: process.env.DB_DOWN ? { message: 'down' } : null }); }; return q; } }) };
 process.on('exit', () => console.log('PENDING ' + (JSON.parse(DB.history_pending || '[]').length)));
 Module._load = function (name, ...rest) { return name === '@supabase/supabase-js' ? sb : name === 'redis' ? redis : name === 'axios' ? axios : real.call(this, name, ...rest); };
@@ -44,5 +44,7 @@ if (!/PENDING 0/.test(out)) problems.push('saved rows were not cleared');
 if (!/NOT saved/.test(down.stdout) || !/PENDING [1-9]/.test(down.stdout)) problems.push('unsaved results were not kept for retry');
 if (!/\| HELD \| EUR \| ordinary share \| 1\.250 \| [\d-]+ \| 16\.0 \|/.test(report)) problems.push('a foreign ordinary share must be converted: 100 / (5 x 1.25) = 16.0');
 if (!/\| WATCH \| EUR \| ADR, ratio unknown \|[^\n]*\| - \| the ADR ratio/.test(report)) problems.push('an ADR must not be converted without a ratio');
+if (!/^THESES HELD$/m.test(out)) problems.push('the latest thesis state must be saved for a holding');
+if (!/Provider calls: finnhub \d+/.test(out)) problems.push('provider calls must be counted');
 if (problems.length) { console.log(out.slice(-1500)); problems.forEach(p => console.log('FAIL', p)); console.log(`FAILED ${problems.length}`); process.exit(1); }
 console.log('OK: the screener runs start to finish and saves history');

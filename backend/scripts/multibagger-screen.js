@@ -16,7 +16,7 @@
  *   - its last result is stale or missing
  * Everything the check uses is already gathered by the daily pipeline (quality score, filing + earnings analysis, 8-K).
  *
- * Reads : Redis portfolio, watchlist, filing_narrative_*, earnings_event_*, sector_health, sector_fundamentals
+ * Reads : Redis portfolio, watchlist, earnings_event_*, sector_health, sector_fundamentals
  * Calls : Finnhub (2/stock + 5/sector/week), FMP estimates (1/stock), Polygon then FMP for sector ETF + timing bars
  * Writes: Redis multibagger_screen, watchlist (statuses), sector_health, sector_fundamentals
  * ETFs are skipped: this screen is for individual operating companies only.
@@ -25,6 +25,9 @@ const { getCik, secGet } = require('../lib/shared/sec');
 const { peerComparison } = require('../lib/sec/peers');
 const { PARAMS } = require('../lib/shared/params');
 const fs = require('fs');
+const { createTransport } = require('../lib/screen-transport');
+const { readFiledFacts } = require('../lib/filed-facts');
+const transport = createTransport();
 const FX = require('../../config/fx.json');
 const { evaluateThesis, salesEvidence } = require('../lib/thesis');
 const { createStore } = require('../lib/evidence-store');
@@ -35,6 +38,7 @@ const path = require('path');
 require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
 const { createClient } = require('redis');
 const mb = require('../lib/multibagger');
+mb.setTransport(transport.request);                 // every limited-provider call is paced and counted
 const store = require('../lib/mb-store');
 const { isFundLikeRecord } = require('../lib/shared/instrument');
 const ci = require('../lib/ci-report');
@@ -64,7 +68,7 @@ async function diagnoseEstimates(sym) {
   for (const url of urls) {
     const label = url.includes('/stable/') ? 'stable' : 'v3';
     try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(10000) });
+      const res = await transport.request(url, { signal: AbortSignal.timeout(10000) });
       console.log(`[${label}] HTTP ${res.status}`);
       if (!res.ok) continue;
       const rows = await res.json();
@@ -204,7 +208,7 @@ async function main() {
   }
 
   // TRIAL: every filer with the same SEC industry code, without the company itself. Recorded only; no verdict reads it.
-  const peerCache = new Map(), cohortRows = [], thesisRows = [], shockRows = [], fxRows = [];
+  const peerCache = new Map(), cohortRows = [], thesisRows = [], thesisFailures = [], shockRows = [], fxRows = [];
   const fxCache = new Map(), bases = parse(await redis.get('share_basis')) || {};
 
   // TRIAL: convert a foreign reporter's forward earnings into dollars. Shown only; no verdict reads it.
@@ -213,7 +217,7 @@ async function main() {
     if (!meta) return { reason: `no exchange rate series for ${currency}` };
     if (!key) return { reason: 'FRED_API_KEY is not set' };
     if (!fxCache.has(currency)) fxCache.set(currency, (async () => {
-      const res = await fetch(`https://api.stlouisfed.org/fred/series/observations?series_id=${meta.id}&sort_order=desc&limit=15&file_type=json&api_key=${key}`, { signal: AbortSignal.timeout(10000) });
+      const res = await transport.request(`https://api.stlouisfed.org/fred/series/observations?series_id=${meta.id}&sort_order=desc&limit=15&file_type=json&api_key=${key}`, { signal: AbortSignal.timeout(10000) });
       if (!res.ok) return { reason: `FRED answered ${res.status}` };
       const hit = ((await res.json()).observations || []).find(o => Number(o.value) > 0 && o.date <= RUN_AT.slice(0, 10));
       if (!hit) return { reason: 'no exchange rate returned' };
@@ -227,7 +231,7 @@ async function main() {
   async function listing(symbol) {
     if (!fmpKey) return { isAdr: null, price: null };
     try {
-      const res = await fetch(`https://financialmodelingprep.com/stable/profile?symbol=${encodeURIComponent(symbol)}&apikey=${fmpKey}`, { signal: AbortSignal.timeout(10000) });
+      const res = await transport.request(`https://financialmodelingprep.com/stable/profile?symbol=${encodeURIComponent(symbol)}&apikey=${fmpKey}`, { signal: AbortSignal.timeout(10000) });
       const row = res.ok ? (await res.json())?.[0] : null;
       const known = bases[symbol] && Date.parse(RUN_AT) - Date.parse(bases[symbol].asOf) < 30 * DAY ? bases[symbol].isAdr : null;
       const isAdr = typeof row?.isAdr === 'boolean' ? row.isAdr : known;
@@ -251,9 +255,20 @@ async function main() {
   // TRIAL: kill criteria from stored SEC facts, for holdings and passing names. Recorded only; no verdict reads it.
   const factsCache = new Map();
   const factsFor = symbol => {
-    if (!factsCache.has(symbol)) factsCache.set(symbol, evidence.query('financial_facts', { eq: { symbol } }));
+    if (!factsCache.has(symbol)) factsCache.set(symbol, readFiledFacts(evidence, symbol));   // quarantined rows removed
     return factsCache.get(symbol);
   };
+
+  /** Splits between the two filed share counts. null = could not be checked, which is not the same as none. */
+  async function splitsFor(symbol, rows) {
+    const range = require('../lib/sec-figures').figures(rows, RUN_AT.slice(0, 10)).shares;
+    if (!range || !polyKey) return null;
+    try {
+      const res = await transport.request(`https://api.polygon.io/v3/reference/splits?ticker=${symbol}&execution_date.gt=${range.from}&execution_date.lte=${range.to}&apiKey=${polyKey}`, { signal: AbortSignal.timeout(8000) });
+      const list = res.ok ? (await res.json())?.results : null;
+      return Array.isArray(list) ? list : null;
+    } catch (_) { return null; }                     // never log the address: it holds the key
+  }
 
   async function thesisCheck(symbol, result, held) {
     if (!held && result.status !== 'PASS') return;
@@ -261,10 +276,14 @@ async function main() {
       const facts = await factsFor(symbol);
       const flags = await evidence.query('analytics_snapshots', { eq: { kind: 'filing_flags', symbol } });
       const status = await evidence.query('analytics_snapshots', { eq: { kind: 'sec_ingest_status', symbol } });
-      const filing = { snapshots: flags.data || [], statuses: status.data || [] };
+      const filing = { snapshots: flags.data || [], statuses: status.data || [], splits: await splitsFor(symbol, facts.data || []) };
       const out = evaluateThesis(facts.state === 'OK' ? facts.data : [], result, RUN_AT.slice(0, 10), filing);
       thesisRows.push({ symbol, ...out, factsState: facts.state });
-      if (facts.state !== 'FAILED') await evidence.saveSnapshot({ kind: 'thesis', symbol, as_of: `${RUN_AT.slice(0, 10)}T00:00:00Z`, payload: out });
+      if (facts.state === 'FAILED') { thesisFailures.push(`${symbol}: stored SEC facts could not be read`); return; }
+      // dated history (one row per run, so a second run the same day is kept) plus the latest state
+      const past = await evidence.saveSnapshot({ kind: 'thesis', symbol, as_of: RUN_AT, payload: out });
+      const now = await evidence.upsert('theses', [{ symbol, version: out.rulesVersion, payload: out }], 'symbol,version');
+      if (past.state !== 'OK' || now.state !== 'OK') thesisFailures.push(`${symbol}: thesis result not saved (${past.reason || now.reason})`);
     } catch (e) { console.warn(`  thesis check ${symbol}: ${e.message}`); }
   }
   let cohortMs = 0;                                              // the trial may use at most this much of the job
@@ -351,7 +370,7 @@ async function main() {
     const prev = blob.portfolio[s.symbol] || null;
     const held = (Number(s.quantity) || 0) > 0;
     const earnings = parse(await redis.get(`earnings_event_${s.symbol}`));
-    const filing = parse(await redis.get(`filing_narrative_${s.symbol}`));
+    const filing = null;   // the filing-narrative script was removed: nothing writes those keys
     const surprises = parse(await redis.get(`earnings_surprise_${s.symbol}`));
     const prevTime = Date.parse(prev?.asOf ?? '');
     const ageDays = Number.isFinite(prevTime) ? (Date.now() - prevTime) / DAY : Infinity;
@@ -359,7 +378,6 @@ async function main() {
     if (!due) { newPortfolio[s.symbol] = prev; skippedFresh++; continue; }
     try {
       const out = await runOne(s.symbol, s, 'portfolio', prev, held, filing, earnings, surprises);
-      if (out.result) await thesisCheck(s.symbol, out.result, held);
       if (out.result) { newPortfolio[s.symbol] = out.result; checked++; console.log('  ' + line(out.result)); }
     } catch (e) {
       console.warn(`  ${s.symbol}: failed (${e.message}) — keeping previous result, marked stale`);
@@ -390,12 +408,11 @@ async function main() {
       continue;
     }
     try {
-      const filing = parse(await redis.get(`filing_narrative_${e.symbol}`));
+      const filing = null;   // the filing-narrative script was removed: nothing writes those keys
       const earnings = parse(await redis.get(`earnings_event_${e.symbol}`));
       const surprises = parse(await redis.get(`earnings_surprise_${e.symbol}`));
       const out = await runOne(e.symbol, null, 'watchlist', prev, false, filing, earnings, surprises);
       blob.watchlist[e.symbol] = out.result;
-      await thesisCheck(e.symbol, out.result, false);
       updates[e.symbol] = { status: mb.statusOf(out.result), screenedAt: out.result.asOf, name: out.result.name, stale: false };
       console.log('  ' + line(out.result));
     } catch (err) {
@@ -420,6 +437,10 @@ async function main() {
           ...[...new Map(cohortRows.map(r => [r.symbol, r])).values()].map(r => `| ${r.symbol} | ${pc(r.listed)} | ${r.listCount ?? '-'} | ${r.cohort.state === 'OK' ? pc(r.cohort.medianRevenueGrowth) : r.cohort.state} | ${r.cohort.count ?? '-'} | ${r.cohort.confidence || r.cohort.reason || '-'} |`), '', ''].join('\n'));
       } catch (e) { console.warn(`  comparison summary not written: ${e.message}`); }
     }
+    // Not only the names screened today: new SEC facts must be judged on the next run, not at the next 15-day re-check.
+    for (const r of Object.values(newPortfolio)) if (r && r.held) await thesisCheck(r.symbol, r, true);
+    for (const r of Object.values(blob.watchlist)) if (r && !heldNow.has(r.symbol) && r.status === 'PASS') await thesisCheck(r.symbol, r, false);
+    for (const u of transport.usage()) console.log(`Provider calls: ${u.provider} ${u.calls}${u.notAnswered ? `, ${u.notAnswered} not answered` : ''}`);
     if (thesisRows.length && process.env.GITHUB_STEP_SUMMARY) {
       try {
         fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, ['### What would break the thesis (trial, changes no verdict)', '',
@@ -468,6 +489,7 @@ async function main() {
   {
     const _issues = [...runFailures, ...(sv.error ? [`History not saved to Supabase: ${sv.error}`] : [])];
     if (blob.runStats.stale) _issues.push(`${blob.runStats.stale} result(s) are stale (data unavailable, no new buying for them)`);
+    _issues.push(...thesisFailures);
     for (const r of [...Object.values(blob.portfolio), ...Object.values(blob.watchlist)].filter(Boolean)) {
       if (r.stale) _issues.push(`${r.symbol}: stale, ${r.staleReason || 'reason not recorded'}`);
       else if (r.status === 'NO_DATA') _issues.push(`${r.symbol}: no data, ${r.noDataCode || (r.reasons || [])[0] || 'reason not recorded'}`);

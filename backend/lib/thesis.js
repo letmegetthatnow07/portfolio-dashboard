@@ -5,6 +5,7 @@
  * Thresholds: config/thesis-rules.json.
  */
 const RULES = require('../../config/thesis-rules.json');
+const secFigures = require('./sec-figures');          // one definition of share change, shared with the daily engine
 const DAY = 86400000;
 const REVENUE_CONCEPTS = new Set(['q:revenue', 'RevenueFromContractWithCustomerExcludingAssessedTax', 'Revenues', 'RevenueFromContractWithCustomerIncludingAssessedTax', 'SalesRevenueNet', 'Revenue']);
 const days = (a, b) => (Date.parse(b) - Date.parse(a)) / DAY;
@@ -21,7 +22,7 @@ function series(rows, concept, asOf) {
     if (!have || String(r.public_at) > String(have.public_at)) byEnd.set(r.period_end, r);
   }
   return [...byEnd.values()].filter(r => r.state === 'OK' && r.value != null)
-    .map(r => ({ end: r.period_end, value: Number(r.value) })).sort((a, b) => b.end.localeCompare(a.end));
+    .map(r => ({ end: r.period_end, value: Number(r.value), unit })).sort((a, b) => b.end.localeCompare(a.end));
 }
 
 /** The n consecutive quarters starting at position `from`, or null when any is missing. */
@@ -31,6 +32,8 @@ function run(list, from, n) {
   for (let i = 1; i < part.length; i++) { const gap = days(part[i].end, part[i - 1].end); if (!(gap >= 75 && gap <= 105)) return null; }
   return part;
 }
+/** Two figures may only be combined when they are in the same currency. */
+const inUnit = (list, like) => (like.length ? list.filter(x => x.unit === like[0].unit) : []);
 const total = q => (q ? q.reduce((s, x) => s + x.value, 0) : null);
 const median = v => { const s = [...v].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 const rule = (id, state, detail = null) => ({ id, state, detail });
@@ -38,8 +41,8 @@ const fresh = (list, asOf) => list.length > 0 && days(list[0].end, asOf.slice(0,
 
 function grossMarginRule(rows, asOf) {
   const R = RULES.grossMargin, revenue = series(rows, 'q:revenue', asOf);
-  const gp = new Map(series(rows, 'q:grossProfit', asOf).map(q => [q.end, q.value]));
-  const cost = new Map(series(rows, 'q:costOfRevenue', asOf).map(q => [q.end, q.value]));
+  const gp = new Map(inUnit(series(rows, 'q:grossProfit', asOf), revenue).map(q => [q.end, q.value]));
+  const cost = new Map(inUnit(series(rows, 'q:costOfRevenue', asOf), revenue).map(q => [q.end, q.value]));
   const margins = [];
   for (const q of revenue) {
     const profit = gp.has(q.end) ? gp.get(q.end) : cost.has(q.end) ? q.value - cost.get(q.end) : null;
@@ -56,27 +59,28 @@ function grossMarginRule(rows, asOf) {
 }
 
 function cashRule(rows, asOf) {
-  const ocf = series(rows, 'q:ocf', asOf), capex = series(rows, 'q:capex', asOf);
+  const ocf = series(rows, 'q:ocf', asOf), capex = inUnit(series(rows, 'q:capex', asOf), ocf);
   const spend = new Map(capex.map(q => [q.end, q.value]));
   const free = [];
   for (const q of ocf) { if (!spend.has(q.end)) break; free.push({ end: q.end, value: q.value - spend.get(q.end) }); }
   const now = total(run(free, 0, 4)), before = total(run(free, 4, 4));
   if (!fresh(free, asOf) || now == null || before == null || !run(free, 0, 8)) return rule('free_cash_turned_negative', 'INSUFFICIENT_HISTORY');
-  const sales = new Map(series(rows, 'q:revenue', asOf).map(q => [q.end, q.value]));
+  const sales = new Map(inUnit(series(rows, 'q:revenue', asOf), ocf).map(q => [q.end, q.value]));
   const margin = (from, sum) => { const s = total(run(free, from, 4)?.map(q => ({ value: sales.get(q.end) ?? NaN })) ?? null); return s > 0 ? `${(100 * sum / s).toFixed(1)}%` : null; };
   const m0 = margin(0, now), m1 = margin(4, before);
   const note = [m0 && m1 ? `free cash margin ${m0} (year earlier ${m1})` : null, now < 0 && before <= 0 ? 'negative in both years' : now < 0 ? 'negative' : now < before ? 'lower than a year earlier' : null].filter(Boolean).join(', ');
   return rule('free_cash_turned_negative', before > 0 && now < 0 ? 'BROKEN' : 'INTACT', note || null);
 }
 
-function shareRule(rows, asOf) {
-  const R = RULES.shareCount, list = series(rows, 'b:sharesOutstanding', asOf);
-  if (!fresh(list, asOf)) return rule('share_count', 'UNVERIFIED', 'no recent share count');
-  const then = list.find(x => Math.abs(days(x.end, list[0].end) - 365) <= 45);
-  if (!then || !(then.value > 0)) return rule('share_count', 'INSUFFICIENT_HISTORY');
-  const change = list[0].value / then.value - 1;
-  if (Math.abs(change) > R.splitJump) return rule('share_count', 'UNVERIFIED', 'jump too large: split or merger');
-  return rule('share_count', change > R.maxYearlyIncrease ? 'BROKEN' : 'INTACT', `${(100 * change).toFixed(1)}% in a year`);
+/** filed counts (each SEC tag against itself) with splits removed. splits: array from the price provider, or null. */
+function shareRule(rows, asOf, splits) {
+  const unknown = why => rule('share_count', 'UNVERIFIED', why);
+  const { shares, sharesReason } = secFigures.figures(rows.filter(r => String(r.public_at).slice(0, 10) <= asOf.slice(0, 10)), asOf.slice(0, 10));
+  if (!shares) return unknown(`filed share counts are ${sharesReason === 'conflict' ? 'in conflict' : sharesReason === 'stale' ? 'out of date' : 'not comparable'}`);
+  if (!Array.isArray(splits)) return unknown('split history not available');
+  const pct = secFigures.sharesNetOfSplits(shares, splits);
+  if (pct == null) return unknown('change too large to trust: merger or unlisted split');
+  return rule('share_count', pct / 100 > RULES.shareCount.maxYearlyIncrease ? 'BROKEN' : 'INTACT', `${pct.toFixed(1)}% in a year`);
 }
 
 /** Each of the latest quarters against the same quarter a year earlier, matched by date. */
@@ -161,7 +165,7 @@ function netPosition(rows, asOf) {
   const at = name => series(rows, `b:${name}`, asOf)[0] || null;
   const cash = at('cash');
   if (!cash || days(cash.end, asOf.slice(0, 10)) > RULES.maxFactAgeDays) return 'UNKNOWN';
-  const same = name => { const x = at(name); return x && x.end === cash.end ? x.value : null; };
+  const same = name => { const x = at(name); return x && x.end === cash.end && x.unit === cash.unit ? x.value : null; };
   const liquid = cash.value + (same('shortInvestments') ?? 0);
   const soon = same('debtCurrent'), long = same('debtNoncurrent'), current = same('liabilitiesCurrent');
   if ((soon ?? 0) + (long ?? 0) > liquid) return 'NET_DEBT';
@@ -170,7 +174,7 @@ function netPosition(rows, asOf) {
 }
 
 function coverRule(rows, asOf) {
-  const profit = series(rows, 'q:operatingIncome', asOf), interest = series(rows, 'q:interestExpense', asOf);
+  const profit = series(rows, 'q:operatingIncome', asOf), interest = inUnit(series(rows, 'q:interestExpense', asOf), profit);
   const p = run(profit, 0, 4), i = run(interest, 0, 4);
   if (!p || !i || p.some((x, k) => x.end !== i[k].end) || !fresh(profit, asOf) || !(total(i) > 0)) return rule('interest_cover', 'UNVERIFIED', 'interest or operating profit not available');
   const cover = total(p) / total(i);
@@ -187,7 +191,7 @@ function evaluateThesis(rows, screen, asOf, filing = null) {
   const reasons = screen?.thesis?.brokenReasons || [];
   const gate = screen?.qualityGate?.state;
   const rules = [
-    growthRule(rows, asOf), grossMarginRule(rows, asOf), cashRule(rows, asOf), shareRule(rows, asOf), coverRule(rows, asOf),
+    growthRule(rows, asOf), grossMarginRule(rows, asOf), cashRule(rows, asOf), shareRule(rows, asOf, filing?.splits), coverRule(rows, asOf),
     rule('quality_gate', gate === 'FAIL' ? 'BROKEN' : gate === 'PASS' ? 'INTACT' : 'UNVERIFIED'),
     rule('screen_breaks', !screen?.thesis ? 'UNVERIFIED' : reasons.length ? 'BROKEN' : 'INTACT', reasons.join(', ') || null),   // includes a broken sector
     goingConcernRule(filing, asOf),
