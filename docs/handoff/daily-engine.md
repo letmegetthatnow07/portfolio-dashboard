@@ -107,6 +107,10 @@ tests/handoffs.test.js locks: price key and basis shared with analytics; predict
 - Trailing year usable for 28 of 49 tracked names (stale 2, capex or revenue missing 7, quarters missing 2, none stored 10).
 - switch-checks had no POLYGON_API_KEY, so all 28 split checks failed while the run was green. Fixed; a failed split check now fails the run.
 
+## Before secCashFlow is switched on
+- cashflow-check also compares the trailing year from reported periods with the four stored quarters; tickers can be typed into Run workflow.
+- The nightly comparison has a second table: fundamentals part, cash-flow yield, price adjustment, stock-pay penalty, capex exception.
+
 ## Left for integration
 @formula tags and registry entries for the new rules; momentum and volatility display numbers in quant-engine.js.
 

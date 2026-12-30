@@ -576,6 +576,7 @@ class PriceAnalyzer {
     if (insiderData?._source === 'finnhub') insiderData = null;   // an older cached ratio-to-dollars record is not data
     const _missing = [];   // components whose value is an assumed neutral because the input was unavailable (shown, never hidden)
     let adjFcfMargin = null, businessScore = null;   // business score: quality with no share-price input
+    let drivers = null;                              // what the cash-flow inputs did, for the before-and-after table
 
     if (fundamentals) {
       let roicS = Math.max(0, Math.min(10, ((fundamentals.roic - SCORING_PARAMS.ROIC_FLOOR) / SCORING_PARAMS.ROIC_RANGE) * 10));
@@ -699,6 +700,7 @@ class PriceAnalyzer {
         parseFloat((rawMoat - sbcPenalty + fcfYieldMoatAdj).toFixed(1))
       ));
 
+      fundamentals._sbcPenalty = sbcPenalty;
       const moatWithoutPrice = Math.max(0, Math.min(10, rawMoat - sbcPenalty));
       businessScore = +Math.max(0, Math.min(10, fundScore * (1 - SCORING_PARAMS.MOAT_BLEND) + moatWithoutPrice * SCORING_PARAMS.MOAT_BLEND)).toFixed(2);
 
@@ -715,6 +717,7 @@ class PriceAnalyzer {
       if (fundamentals.fcfYield != null) {
         const fy = fundamentals.fcfYield;
         const valuationAdj = (SCORING_PARAMS.FCF_YIELD_ADJ.find(([min]) => fy > min) || [0, SCORING_PARAMS.FCF_YIELD_ADJ_FLOOR])[1];
+        drivers = { fcfYield: fy, valuationAdj };
         const _preValFundScore = fundScore;
         fundScore = Math.max(0, Math.min(10, fundScore + valuationAdj));
         if (Math.abs(valuationAdj) >= 0.4) {
@@ -855,6 +858,7 @@ class PriceAnalyzer {
       _adjFcfMargin:       adjFcfMargin,
       business:            businessScore,
       _8kCriticalOverride,
+      drivers:             { fcfYield: drivers?.fcfYield ?? null, valuationAdj: drivers?.valuationAdj ?? 0, sbcPenalty: fundamentals?._sbcPenalty ?? 0 },
       profile,
       weights:             { ..._weights },
       coverage:            _coverage,
@@ -1301,9 +1305,19 @@ function writeCashSummary(rows) {
   const table = [`### Cash-flow fix: before and after (live today: ${on ? 'WITH' : 'WITHOUT'} SEC cash flow)`, '',
     '| Stock | Without | Band | With SEC cash flow | Band | Detail |', '|---|---|---|---|---|---|',
     ...rows.map(r => `| ${r.symbol} | ${r.provider.toFixed(2)} | ${scoreBand(r.provider, r.marketRegime)} | ${r.sec.toFixed(2)} | ${scoreBand(r.sec, r.marketRegime)} | ${r.note} |`)].join('\n');
-  logger.info(`\n${table}`);
-  try { if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${table}\n\n`); }
+  const why = cashDrivers(rows);
+  logger.info(`\n${table}\n\n${why}`);
+  try { if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${table}\n\n${why}\n\n`); }
   catch (e) { logger.warn(`Could not write the run summary: ${e.message}`); }
+}
+
+/** Why each score moves: the three things filed cash flow feeds. */
+function cashDrivers(rows) {
+  const pct = v => (v == null ? 'unknown' : `${(100 * v).toFixed(1)}%`);
+  const two = (r, f) => `${f(r.before)} -> ${f(r.after)}`;
+  return ['#### What moved each score (before -> after)', '',
+    '| Stock | Fundamentals part | Cash-flow yield | Price adjustment | Stock-pay penalty | Capex exception |', '|---|---|---|---|---|---|',
+    ...rows.map(r => `| ${r.symbol} | ${two(r, s => s.fund.toFixed(2))} | ${two(r, s => pct(s.drivers?.fcfYield))} | ${two(r, s => (s.drivers?.valuationAdj ?? 0).toFixed(1))} | ${two(r, s => (s.drivers?.sbcPenalty ?? 0).toFixed(1))} | ${r.capexException ? 'yes' : 'no'} |`)].join('\n');
 }
 
 async function updateMarketData() {
@@ -1670,7 +1684,8 @@ async function updateMarketData() {
             const other = analyzer.calculateScore(priceData, otherFundamentals, technicals, ratings, null, insiderData, capexException, intradayNewsScore, false, null, recent8K);
             const otherTotal = other._8kCriticalOverride ? other.total : Math.max(0, Math.min(10, other.total + (earningsCtx.compositePoints || 0)));
             const [provider, sec] = PARAMS.switches.secCashFlow ? [otherTotal, scoreObj.total] : [scoreObj.total, otherTotal];
-            cashRows.push({ symbol: stock.symbol, provider, sec, marketRegime,
+            const [before, after] = PARAMS.switches.secCashFlow ? [other, scoreObj] : [scoreObj, other];
+            cashRows.push({ symbol: stock.symbol, provider, sec, marketRegime, before, after, capexException,
               note: secCash.state === 'OK' ? `FCF margin ${(100 * secCash.fcf / secCash.revenue).toFixed(1)}% to ${secCash.periodEnd}` : `no change: ${secCash.reason}` });
           } catch (e) { logger.warn(`  Cash-flow comparison failed for ${stock.symbol}: ${e.message}`); }
         }

@@ -6,7 +6,7 @@ const { figures } = require('../lib/sec-figures');
 const { inputGate } = require('../lib/layer1-gate');
 const { auditRecord, auditSummary } = require('../lib/data-audit');
 const { universe } = require('../scripts/switch-checks');
-const { latestAnnual, yearFrom } = require('../scripts/cashflow-check');
+const { latestAnnual, yearFrom, reportedTtm, quarterSum } = require('../scripts/cashflow-check');
 const { PARAMS } = require('../lib/shared/params');
 let pass = 0, fail = 0;
 const t = (ok, name, x) => { ok ? pass++ : (fail++, console.log('FAIL', name, JSON.stringify(x) ?? '')); };
@@ -56,6 +56,12 @@ t(/not applicable: 2/.test(text) && /quarantine \| 0/.test(text), 'audit prints 
 (async () => {
 const empty = await require('../lib/sec-figures').readSecFigures({ query: async () => ({ state: 'MISSING', data: [] }) }, 'X', '2026-05-01');
 t(empty.sharesReason === 'missing' && empty.shares === null && empty.shareCount === null && empty.ttm.code === 'NO_QUARTERS', 'a name with no filed rows says missing', empty);
+// full year 100, this half 70, last half 40: trailing year 130
+const f = (start, end, val) => ({ start, end, val, filed: end });
+const reported = reportedTtm({ facts: { 'us-gaap': { X: { units: { USD: [f('2025-01-01', '2025-12-31', 100), f('2026-01-01', '2026-06-30', 70), f('2025-01-01', '2025-06-30', 40)] } } } } }, ['us-gaap:X']);
+t(reported.value === 130 && reported.end === '2026-06-30', 'trailing year from reported periods', reported);
+const four = ['2025-09-30', '2025-12-31', '2026-03-31', '2026-06-30'].map(e => q('ocf', e));
+t(quarterSum(four, 'ocf', '2026-06-30') === 40 && quarterSum(four.slice(1), 'ocf', '2026-06-30') === null, 'four quarters or nothing');
 const u = universe({ stocks: [{ symbol: 'A' }, { symbol: 'B' }] }, { entries: [{ symbol: 'B' }, { symbol: 'C' }] }, { watchlist: { C: 1, D: 1 } });
 t(u.all.length === 4 && u.counts['In both'] === 1 && u.counts['Only in screener results'] === 1, 'universe is deduplicated and counted by source', u);
 
