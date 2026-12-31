@@ -68,3 +68,14 @@ tests/end-to-end.test.js; hand check of the newest full year against company res
 - That upload's quarantine test expected BROKEN from one bad quarter (the rule gives WATCH). It failed the test step, so
   the nightly run of 30 December (pipeline run 937) wrote no scores. Fixed in thesis.test.js.
 
+
+## Nightly run of 30 December (manual, 31 December 08:36 IST) and reconciliation
+- Rows saved as 2026-12-30: no missing day.
+- Trailing year, reported periods against stored quarters: operating cash flow and capex agree for CRWD, RKLB, LLY, GOOG,
+  ALAB, NVT and NVDA. LLY capex was checked by hand: 7.841 + 8.437 - 5.294 = 10.984 (USD bn).
+26. Live insider feed (sec-api) returned nothing for all 7 companies, so ratings use the no-insider profile. Cause not
+    confirmed (see "Insider feed unavailable" in the run log). Filed Form 4 rows exist for all 7: see item 21.
+27. Thesis trial could not check share_count for 5 holdings; the report does not show why. Suspected: split requests
+    sent back to back are refused. Do (screener): space the calls and print the reason.
+28. secCashFlow review: capex exception raises the cash-flow sub-score but does not soften the yield adjustment or the
+    stock-pay penalty (GOOG fundamentals 8.29 -> 4.49). A rule change needs the owner's approval.
