@@ -73,11 +73,11 @@ function cashRule(rows, asOf) {
 }
 
 /** filed counts (each SEC tag against itself) with splits removed. splits: array from the price provider, or null. */
-function shareRule(rows, asOf, splits) {
+function shareRule(rows, asOf, splits, why) {
   const unknown = why => rule('share_count', 'UNVERIFIED', why);
   const { shares, sharesReason } = secFigures.figures(rows.filter(r => String(r.public_at).slice(0, 10) <= asOf.slice(0, 10)), asOf.slice(0, 10));
   if (!shares) return unknown(`filed share counts are ${sharesReason === 'conflict' ? 'in conflict' : sharesReason === 'stale' ? 'out of date' : 'not comparable'}`);
-  if (!Array.isArray(splits)) return unknown('split history not available');
+  if (!Array.isArray(splits)) return unknown(`split history not available${why ? ` (${why})` : ''}`);
   const pct = secFigures.sharesNetOfSplits(shares, splits);
   if (pct == null) return unknown('change too large to trust: merger or unlisted split');
   return rule('share_count', pct / 100 > RULES.shareCount.maxYearlyIncrease ? 'BROKEN' : 'INTACT', `${pct.toFixed(1)}% in a year`);
@@ -191,7 +191,7 @@ function evaluateThesis(rows, screen, asOf, filing = null) {
   const reasons = screen?.thesis?.brokenReasons || [];
   const gate = screen?.qualityGate?.state;
   const rules = [
-    growthRule(rows, asOf), grossMarginRule(rows, asOf), cashRule(rows, asOf), shareRule(rows, asOf, filing?.splits), coverRule(rows, asOf),
+    growthRule(rows, asOf), grossMarginRule(rows, asOf), cashRule(rows, asOf), shareRule(rows, asOf, filing?.splits, filing?.splitState), coverRule(rows, asOf),
     rule('quality_gate', gate === 'FAIL' ? 'BROKEN' : gate === 'PASS' ? 'INTACT' : 'UNVERIFIED'),
     rule('screen_breaks', !screen?.thesis ? 'UNVERIFIED' : reasons.length ? 'BROKEN' : 'INTACT', reasons.join(', ') || null),   // includes a broken sector
     goingConcernRule(filing, asOf),

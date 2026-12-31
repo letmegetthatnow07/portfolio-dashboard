@@ -4,7 +4,8 @@
  * on, or filed figures lost), earlier scores are left in the database but no longer fed to the warning windows or ADD,
  * so a change of data is never read as a change in the business.
  */
-const basisId = (filedSwitch, secCash) => (filedSwitch && secCash?.state === 'OK' ? 'filed-cash-flow' : 'provider');
+const basisId = (filedSwitch, secCash, insiderSwitch, form4) =>
+  (filedSwitch && secCash?.state === 'OK' ? 'filed-cash-flow' : 'provider') + (insiderSwitch && form4?.state === 'OK' ? '+filed-insiders' : '');
 
 /** previous: {id, since} stored on the holding, or nothing. Provider figures were the only basis before this existed. */
 function nextBasis(previous, id, today) {

@@ -41,6 +41,10 @@ function otherGaps(isETF, fundamentals) {
   return out;
 }
 
+/** Share of the required inputs that are present, whatever their weight. ETFs have none: not applicable. */
+const requiredCoverage = (isETF, f) => (isETF ? null : +Math.max(0, 1 - requiredMissing(f).length / REQUIRED_INPUTS).toFixed(2));
+const REQUIRED_INPUTS = 5;   // roic, revenue_3y, fcf_margin, debt_equity, fcf_yield
+
 function inputGate({ isETF, fundamentals, scoreObj, marketRegime = 'NORMAL' }) {
   if (scoreObj._8kCriticalOverride) return { definitive: true, reasons: [], coverage: scoreObj.coverage, lo: 0, hi: 0 };
   const reasons = isETF ? [] : requiredMissing(fundamentals).map(x => `missing ${x}`);
@@ -52,7 +56,7 @@ function inputGate({ isETF, fundamentals, scoreObj, marketRegime = 'NORMAL' }) {
   const coverage = inputCoverage(isETF, fundamentals, scoreObj);
   if (!(coverage >= PARAMS.gates.definitive.minCoverage)) reasons.push(`only ${Math.round(100 * coverage)}% of inputs present`);
   if (scoreBand(lo, marketRegime) !== scoreBand(hi, marketRegime)) reasons.push('verdict depends on a missing input');
-  return { definitive: reasons.length === 0, reasons, coverage, otherGaps: otherGaps(isETF, fundamentals), lo: +lo.toFixed(2), hi: +hi.toFixed(2) };
+  return { definitive: reasons.length === 0, reasons, coverage, otherGaps: otherGaps(isETF, fundamentals), requiredCoverage: requiredCoverage(isETF, fundamentals), lo: +lo.toFixed(2), hi: +hi.toFixed(2) };
 }
 
 module.exports = { inputGate, inputCoverage, requiredMissing };

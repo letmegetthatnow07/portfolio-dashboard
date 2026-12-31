@@ -79,3 +79,24 @@ tests/end-to-end.test.js; hand check of the newest full year against company res
     sent back to back are refused. Do (screener): space the calls and print the reason.
 28. secCashFlow review: capex exception raises the cash-flow sub-score but does not soften the yield adjustment or the
     stock-pay penalty (GOOG fundamentals 8.29 -> 4.49). A rule change needs the owner's approval.
+
+## Update 31 December 2026 (evening): recommendations on cash flow, evidence and coverage
+Done: 27 (shared lib/split-history.js with Retry-After, bounded retries, cache and reasons; used by the daily engine and the
+screener; thesis shows why share_count was not checked). Weighted and required input coverage shown separately.
+Shadow only: five-column one-change comparison (lib/experiments.js); revised cash-flow rules in params REVISED_CASHFLOW;
+growth-spending reading (lib/reinvestment.js, snapshots kind 'reinvestment'). Item 26 cause confirmed: sec-api returns 429.
+switches.filedInsiders (OFF) makes filed Form 4 the insider source (items 13, 21); the score basis records it.
+
+Still to do:
+29. One source-resolution contract used by live, shadow, gate and dashboard (stages 9 and 10). Add confidence
+    (source, age, completeness) and not-applicable inputs by business model.
+30. Filings stage: store R&D, depreciation and acquisition cash flows, so maintenance and growth spending can be told apart.
+31. Growth-spending reading: compare with same-industry peers using the screener's existing peer rules (stage 1), and
+    add rate, credit and cycle context from its sector-health work. No second peer or macro engine.
+32. Stage 4: extract management's capital-spending guidance, demand, capacity and timelines as quoted, dated evidence.
+33. Stage 5: point-in-time, walk-forward test of the revised rules and the growth-spending reading over a broad universe,
+    including delisted names. Nothing here is validated against later returns yet.
+34. Valuation for fast growers and sector-specific alternatives to one cash-flow yield table.
+35. Registry entries for the new formulas (tell the owner before changing docs/formulas).
+36. filedInsiders uses the daily Form 4 reader, not the stored insider_transactions rows; reconcile the two (item 1).
+

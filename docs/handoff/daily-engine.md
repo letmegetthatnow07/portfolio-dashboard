@@ -111,6 +111,10 @@ tests/handoffs.test.js locks: price key and basis shared with analytics; predict
 - cashflow-check also compares the trailing year from reported periods with the four stored quarters; tickers can be typed into Run workflow.
 - The nightly comparison has a second table: fundamentals part, cash-flow yield, price adjustment, stock-pay penalty, capex exception.
 
+## Shadow comparisons and split history (31 December 2026)
+- See integration-open-items.md items 27 to 36. No live score changes: 40,000 cases identical with the default rules.
+- calculateScore takes an optional rule set (last argument) so the shadow uses the same code as the live score.
+
 ## Left for integration
 @formula tags and registry entries for the new rules; momentum and volatility display numbers in quant-engine.js.
 

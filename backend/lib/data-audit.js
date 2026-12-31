@@ -1,7 +1,7 @@
 'use strict';
 /** Daily counts of what arrived usable, by source. Counts only: the run page of a public repository shows them. */
 
-function auditRecord({ isETF, fundamentals, technicals, ratings, insiderData, secFigures, gate }) {
+function auditRecord({ isETF, fundamentals, technicals, ratings, insiderData, secFigures, gate, shareState }) {
   const yes = v => (v ? 'usable' : 'missing');
   return {
     'Provider fundamentals': isETF ? 'not applicable' : yes(fundamentals),
@@ -10,7 +10,7 @@ function auditRecord({ isETF, fundamentals, technicals, ratings, insiderData, se
     'Insider data': isETF ? 'not applicable' : yes(insiderData),
     'Filed cash flow (trailing year)': isETF || !secFigures ? 'not applicable' : secFigures.ttm.code,
     'Filed share count': isETF || !secFigures ? 'not applicable' : secFigures.shareCount ? 'usable' : 'missing',
-    'Filed share change': isETF || !secFigures ? 'not applicable' : secFigures.shares ? 'usable' : secFigures.sharesReason,
+    'Filed share change': isETF || !secFigures ? 'not applicable' : shareState || (secFigures.shares ? 'usable' : secFigures.sharesReason),
     'Enough data for a verdict': gate.definitive ? 'yes' : 'no',
   };
 }

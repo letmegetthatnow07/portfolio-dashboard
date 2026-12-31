@@ -27,6 +27,7 @@ const { PARAMS } = require('../lib/shared/params');
 const fs = require('fs');
 const { createTransport } = require('../lib/screen-transport');
 const { readFiledFacts } = require('../lib/filed-facts');
+const { splitHistory } = require('../lib/split-history');
 const transport = createTransport();
 const FX = require('../../config/fx.json');
 const { evaluateThesis, salesEvidence } = require('../lib/thesis');
@@ -259,15 +260,11 @@ async function main() {
     return factsCache.get(symbol);
   };
 
-  /** Splits between the two filed share counts. null = could not be checked, which is not the same as none. */
+  /** Splits between the two filed share counts, from the answer the daily engine already stored when there is one. */
   async function splitsFor(symbol, rows) {
     const range = require('../lib/sec-figures').figures(rows, RUN_AT.slice(0, 10)).shares;
-    if (!range || !polyKey) return null;
-    try {
-      const res = await transport.request(`https://api.polygon.io/v3/reference/splits?ticker=${symbol}&execution_date.gt=${range.from}&execution_date.lte=${range.to}&apiKey=${polyKey}`, { signal: AbortSignal.timeout(8000) });
-      const list = res.ok ? (await res.json())?.results : null;
-      return Array.isArray(list) ? list : null;
-    } catch (_) { return null; }                     // never log the address: it holds the key
+    if (!range) return { splits: null, state: 'SEC' };                       // the rule itself names the filing problem
+    return splitHistory({ store: evidence, symbol, from: range.from, to: range.to, key: polyKey, request: url => transport.request(url) });
   }
 
   async function thesisCheck(symbol, result, held) {
@@ -276,7 +273,8 @@ async function main() {
       const facts = await factsFor(symbol);
       const flags = await evidence.query('analytics_snapshots', { eq: { kind: 'filing_flags', symbol } });
       const status = await evidence.query('analytics_snapshots', { eq: { kind: 'sec_ingest_status', symbol } });
-      const filing = { snapshots: flags.data || [], statuses: status.data || [], splits: await splitsFor(symbol, facts.data || []) };
+      const split = await splitsFor(symbol, facts.data || []);
+      const filing = { snapshots: flags.data || [], statuses: status.data || [], splits: split.splits, splitState: split.state };
       const out = evaluateThesis(facts.state === 'OK' ? facts.data : [], result, RUN_AT.slice(0, 10), filing);
       thesisRows.push({ symbol, ...out, factsState: facts.state });
       if (facts.state === 'FAILED') { thesisFailures.push(`${symbol}: stored SEC facts could not be read`); return; }
@@ -445,7 +443,7 @@ async function main() {
       try {
         fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, ['### What would break the thesis (trial, changes no verdict)', '',
           '| Stock | State | Broken or watch | Could not check | Noted |', '|---|---|---|---|---|',
-          ...[...new Map(thesisRows.map(r => [r.symbol, r])).values()].map(r => `| ${r.symbol} | ${r.state} | ${r.rules.filter(x => x.state === 'BROKEN' || x.state === 'WATCH').map(x => `${x.id}${x.detail ? ` (${x.detail})` : ''}`).join(', ') || '-'} | ${r.rules.filter(x => x.state === 'UNVERIFIED' || x.state === 'INSUFFICIENT_HISTORY').map(x => x.id).join(', ') || '-'} | ${r.rules.filter(x => (x.state === 'INTACT' || x.state === 'NOT_FOUND') && x.detail && (x.id === 'free_cash_turned_negative' || x.id === 'going_concern')).map(x => x.detail).join('; ') || '-'} |`), '', ''].join('\n'));
+          ...[...new Map(thesisRows.map(r => [r.symbol, r])).values()].map(r => `| ${r.symbol} | ${r.state} | ${r.rules.filter(x => x.state === 'BROKEN' || x.state === 'WATCH').map(x => `${x.id}${x.detail ? ` (${x.detail})` : ''}`).join(', ') || '-'} | ${r.rules.filter(x => x.state === 'UNVERIFIED' || x.state === 'INSUFFICIENT_HISTORY').map(x => (x.id === 'share_count' && x.detail ? `${x.id} (${x.detail})` : x.id)).join(', ') || '-'} | ${r.rules.filter(x => (x.state === 'INTACT' || x.state === 'NOT_FOUND') && x.detail && (x.id === 'free_cash_turned_negative' || x.id === 'going_concern')).map(x => x.detail).join('; ') || '-'} |`), '', ''].join('\n'));
       } catch (e) { console.warn(`  thesis summary not written: ${e.message}`); }
     }
     if (shockRows.length && process.env.GITHUB_STEP_SUMMARY) {
