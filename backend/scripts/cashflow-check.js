@@ -35,16 +35,21 @@ const days = (a, b) => (Date.parse(b) - Date.parse(a)) / DAY;
  * It does not use the rebuilt quarters, so the two can be compared. null = the filings do not give all three.
  */
 function reportedTtm(companyfacts, tags) {
-  let best = null;
-  for (const full of tags) {
-    const [taxonomy, tag] = full.split(':');
-    const latest = new Map();
+  const perTag = tags.map(full => {
+    const [taxonomy, tag] = full.split(':'), latest = new Map();
     for (const x of companyfacts?.facts?.[taxonomy]?.[tag]?.units?.USD || []) {
       if (!x.start) continue;
       const key = `${x.start}|${x.end}`;
       if (!latest.has(key) || latest.get(key).filed < x.filed) latest.set(key, x);
     }
-    const all = [...latest.values()];
+    return latest;
+  });
+  // a company may change tag between filings: fill each period from the first tag that has it, as the ingest does
+  const merged = new Map();
+  for (const m of perTag) for (const [key, x] of m) if (!merged.has(key)) merged.set(key, x);
+  let best = null;
+  for (const map of [...perTag, merged]) {
+    const all = [...map.values()];
     const year = all.filter(x => days(x.start, x.end) > 300 && days(x.start, x.end) < 380).sort((a, b) => a.end.localeCompare(b.end)).pop();
     if (!year) continue;
     const now = all.filter(x => days(year.end, x.start) >= 0 && days(year.end, x.start) < 10 && days(x.start, x.end) < 300).sort((a, b) => a.end.localeCompare(b.end)).pop();
@@ -53,7 +58,8 @@ function reportedTtm(companyfacts, tags) {
       const before = all.find(x => Math.abs(days(x.end, now.end) - 365) <= 20 && Math.abs(days(x.start, x.end) - days(now.start, now.end)) <= 20);
       found = { end: now.end, value: before ? year.val + now.val - before.val : null };
     }
-    if (!best || found.end > best.end) best = found;
+    // newest end wins; at the same end, a complete figure beats an incomplete one
+    if (!best || found.end > best.end || (found.end === best.end && best.value == null)) best = found;
   }
   return best;
 }

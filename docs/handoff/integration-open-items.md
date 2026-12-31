@@ -62,3 +62,9 @@ tests/end-to-end.test.js; hand check of the newest full year against company res
 25. Dashboard (stage 9): one source per fact. Show the stored score, coverage, gate reasons, cash-flow and share status;
     never recompute them in the page.
 
+## Update 31 December 2026
+- Items 14, 19 and 20 are done by the screener upload (fc628e2): thesis.js uses sec-figures.js for share change and the
+  screener reads filed rows through lib/filed-facts.js.
+- That upload's quarantine test expected BROKEN from one bad quarter (the rule gives WATCH). It failed the test step, so
+  the nightly run of 30 December (pipeline run 937) wrote no scores. Fixed in thesis.test.js.
+

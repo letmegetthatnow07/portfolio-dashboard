@@ -117,7 +117,8 @@ t(share({}, [], mixedTags).state === 'UNVERIFIED', 'two kinds of share count are
   const store = held => ({ query: async table => (table === 'financial_facts' ? { state: 'OK', data: [...good, bad] } : { state: held.length ? 'OK' : 'MISSING', data: held }) });
   const { readFiledFacts } = require('../lib/filed-facts');
   const read = async held => evaluateThesis((await readFiledFacts(store(held), 'X')).data, screen, AS, covered).state;
-  t(await read([]) === 'BROKEN' && await read([{ record_ref: 'bad' }]) === 'INTACT', 'quarantined row is ignored');
+  // one bad quarter gives WATCH (BROKEN needs two); once quarantined it has no effect
+  t(await read([]) === 'WATCH' && await read([{ record_ref: 'bad' }]) === 'INTACT', 'quarantined row is ignored');
   t(/readFiledFacts\(evidence, symbol\)/.test(require('fs').readFileSync(require('path').join(__dirname, '../scripts/multibagger-screen.js'), 'utf8')), 'the screener reads through it');
   finish();
 })();

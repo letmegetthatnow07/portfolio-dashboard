@@ -60,6 +60,8 @@ t(empty.sharesReason === 'missing' && empty.shares === null && empty.shareCount 
 const f = (start, end, val) => ({ start, end, val, filed: end });
 const reported = reportedTtm({ facts: { 'us-gaap': { X: { units: { USD: [f('2025-01-01', '2025-12-31', 100), f('2026-01-01', '2026-06-30', 70), f('2025-01-01', '2025-06-30', 40)] } } } } }, ['us-gaap:X']);
 t(reported.value === 130 && reported.end === '2026-06-30', 'trailing year from reported periods', reported);
+const switched = reportedTtm({ facts: { 'us-gaap': { Old: { units: { USD: [f('2025-01-01', '2025-12-31', 100), f('2025-01-01', '2025-06-30', 40)] } }, New: { units: { USD: [f('2026-01-01', '2026-06-30', 70)] } } } } }, ['us-gaap:New', 'us-gaap:Old']);
+t(switched.value === 130, 'a change of tag between filings still gives the trailing year', switched);
 const four = ['2025-09-30', '2025-12-31', '2026-03-31', '2026-06-30'].map(e => q('ocf', e));
 t(quarterSum(four, 'ocf', '2026-06-30') === 40 && quarterSum(four.slice(1), 'ocf', '2026-06-30') === null, 'four quarters or nothing');
 const u = universe({ stocks: [{ symbol: 'A' }, { symbol: 'B' }] }, { entries: [{ symbol: 'B' }, { symbol: 'C' }] }, { watchlist: { C: 1, D: 1 } });
