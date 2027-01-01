@@ -1297,8 +1297,8 @@ function writeShadowSummary(experiments, views) {
   if (views.length) {
     const pct = v => (v == null ? '-' : `${(100 * v).toFixed(0)}%`);
     blocks.push(['### Growth spending: what the filings show (diagnosis only, scores nothing)', '',
-      '| Stock | Reading | Sales growth a year | Capex / sales, then -> now | Return on added capital | Cash per profit | Why |', '|---|---|---|---|---|---|---|',
-      ...views.map(v => `| ${v.symbol} | ${v.state} | ${pct(v.metrics.revenueGrowth)} | ${pct(v.metrics.capexIntensityBefore)} -> ${pct(v.metrics.capexIntensity)} | ${pct(v.metrics.incrementalReturn)} | ${v.metrics.cashPerProfit ?? '-'} | ${v.reason} |`)].join('\n'));
+      '| Stock | Reading | Paid by | Sales growth a year | Capex / sales, then -> now | Return on added capital | Cash per profit | Why |', '|---|---|---|---|---|---|---|---|',
+      ...views.map(v => `| ${v.symbol} | ${v.state} | ${v.funding ?? '-'} | ${pct(v.metrics.revenueGrowth)} | ${pct(v.metrics.capexIntensityBefore)} -> ${pct(v.metrics.capexIntensity)} | ${pct(v.metrics.incrementalReturn)} | ${v.metrics.cashPerProfit ?? '-'} | ${v.reason} |`)].join('\n'));
   }
   if (!blocks.length) return;
   const text = blocks.join('\n\n');
@@ -1717,17 +1717,18 @@ async function updateMarketData() {
 
         // ── One change at a time, identical weights (shadow only) ──
         if (!instrumentIsETF && cleanBase) {
-          try {
-            const [base, filed] = PARAMS.switches.secCashFlow ? [cleanOther, cleanBase] : [cleanBase, cleanOther];
-            const score = (f, insiders, rules) => analyzer.calculateScore(priceData, f, technicals, ratings, null, insiders, capexException, intradayNewsScore, false, null, recent8K, rules);
-            experimentRows.push({ symbol: stock.symbol, values: runExperiments({ score, base, filed: secCash.state === 'OK' ? filed : null, form4, earningsAdj: earningsCtx.compositePoints }) });
-          } catch (e) { logger.warn(`  Experiments failed for ${stock.symbol}: ${e.message}`); }
+          let view = null;
           try {
             const facts = await readFiledFacts(createStore(supabase), stock.symbol, `${TODAY}T23:59:59Z`);
-            const view = reinvestment(facts.data, TODAY);
+            view = reinvestment(facts.data, TODAY, { industry: instrumentProfile.industry, shareChange: fundamentals?.sharesYoYPct ?? null });
             reinvestRows.push({ symbol: stock.symbol, ...view });
             await createStore(supabase).saveSnapshot({ kind: 'reinvestment', symbol: stock.symbol, as_of: `${TODAY}T00:00:00Z`, payload: view });
           } catch (e) { logger.warn(`  Reinvestment view failed for ${stock.symbol}: ${e.message}`); }
+          try {
+            const [base, filed] = PARAMS.switches.secCashFlow ? [cleanOther, cleanBase] : [cleanBase, cleanOther];
+            const score = (f, insiders, rules) => analyzer.calculateScore(priceData, f, technicals, ratings, null, insiders, capexException, intradayNewsScore, false, null, recent8K, rules);
+            experimentRows.push({ symbol: stock.symbol, values: runExperiments({ score, base, filed: secCash.state === 'OK' ? filed : null, form4, view, earningsAdj: earningsCtx.compositePoints }) });
+          } catch (e) { logger.warn(`  Experiments failed for ${stock.symbol}: ${e.message}`); }
         }
 
         if (!instrumentIsETF && otherFundamentals) {

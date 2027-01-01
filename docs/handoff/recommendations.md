@@ -1,7 +1,7 @@
 # Every review recommendation, with its status
 
 LIVE = affects the running app. TRIAL = shown in a report or side-by-side column only. TO DO = accepted, not built. SKIP = rejected, with reason.
-Decisions and order for the open items: roadmap.md. Repeated recommendations are listed once. Status as of 25 Dec 2026.
+Decisions and order for the open items: roadmap.md. Repeated recommendations are listed once. Status as of 25 Dec 2026, with the rows on cash flow and research evidence updated on 1 Jan 2027. Other rows were not re-checked since 25 Dec; integration-open-items.md is the current open list.
 
 ## Missing data and verdict ranges
 | Recommendation | Status |
@@ -19,15 +19,15 @@ Decisions and order for the open items: roadmap.md. Repeated recommendations are
 ## Cash flow
 | Recommendation | Status |
 |---|---|
-| Keep positive, zero, negative and missing distinct | TRIAL (SEC reader); live behind switch secCashFlow (off) |
+| Keep positive, zero, negative and missing distinct | LIVE (provider); filed figures behind switch secCashFlow (off) |
 | Missing capex never becomes zero | LIVE |
-| Matched trailing periods by date; never year-to-date as a quarter | TRIAL; the old live SEC quarter reader is still wrong: TO DO |
+| Matched trailing periods by date; never year-to-date as a quarter | LIVE: the year-to-date reader was removed; filed quarters only |
 | Capex fallback field declared and checked against filings | TRIAL (Lilly checked) |
 | Average operating and free cash margins; no zero cliff beyond today's floor | TO DO |
-| Count cash flow once; remove moat cash terms, price adjustment in quality, SBC-to-cash penalty | TO DO |
-| Remove the 2.5 capex bonus | TO DO |
-| Investment-led versus burn: show facts first, no labels or fixed penalties | TRIAL (facts) |
-| Burn depth, runway and funding risk shown | TO DO (runway) |
+| Count cash flow once; remove moat cash terms, price adjustment in quality, SBC-to-cash penalty | TRIAL (revised rules column) |
+| Remove the 2.5 capex bonus | TRIAL (revised rules column) |
+| Investment-led versus burn: show facts first, no labels or fixed penalties | TRIAL (unscored growth-spending reading) |
+| Burn depth, runway and funding risk shown | TRIAL (reading shows funding and runway) |
 
 ## Insiders
 | Recommendation | Status |
@@ -69,7 +69,7 @@ Decisions and order for the open items: roadmap.md. Repeated recommendations are
 | Quality unchanged by price or market moves | TO DO |
 | Market stress called a proxy; unknown never shown as healthy | TO DO |
 | Remove universal gross-margin scale and hypergrowth margin switch | TO DO (needs peer scale) |
-| Banks, insurers, REITs not forced through operating formulas | TRIAL; live TO DO |
+| Banks, insurers, REITs not forced through operating formulas | TRIAL (growth reading marks them not applicable); live TO DO |
 | IFRS filers, ADR share ratios, funds | TO DO |
 | Specialist financial and REIT models | TO DO (later) |
 | AI-chosen numbers or self-adjusting weights | SKIP: hidden judgement |
@@ -96,7 +96,23 @@ Decisions and order for the open items: roadmap.md. Repeated recommendations are
 | Stock pay, receivables, inventory, revenue change | TRIAL |
 | Coverage summary; failed differs from too few peers; retries | TRIAL |
 | Restricted cash, debt maturities, payables, contract balances | TO DO |
-| Capex intensity, depreciation, acquisitions, incremental ROIC, buybacks, multi-year dilution | TO DO |
+| Capex intensity, depreciation, acquisitions, incremental ROIC, buybacks, multi-year dilution | TRIAL: intensity and incremental return shown; depreciation and acquisitions now stored, not yet used |
 | Segments, concentration, backlog, RPO, geography (filings and transcripts) | TO DO (Stages 3 and 4) |
 | Saved SEC cache, request budget and counts | TO DO |
 | Reason beside each stale or no-data result | LIVE |
+
+## Growth-spending review (1 January 2027)
+| Recommendation | Status |
+|---|---|
+| Separate: investing, measurable, attractive, strained | TRIAL (lib/reinvestment.js, with the seven required scenarios as tests) |
+| "In progress" never hides a measurable poor return; slow sales alone is not low return | TRIAL |
+| Productive requires an actual profit, not just smaller losses | TRIAL |
+| Same four quarters for all flows; closest balance; debt completeness; verified share change; banks, insurers, REITs excluded | TRIAL. Departure: absent current debt with long-term debt filed is accepted and noted; absent short-term investments counts as cash only and is noted |
+| Show what it would mean if productive spending were excused | TRIAL (growth-aware column; in-progress is excused nothing) |
+| Add R&D, depreciation, acquisitions, goodwill, intangibles, leases | Tags added to sec-config (stored, unused). Not yet checked against filings across sectors |
+| R&D and capex intensity against same-industry peers (8 minimum, no widening) | TO DO (screener stage, existing lib/sec/peers.js) |
+| Historical point-in-time test before any label scores | TO DO (analytics). Required before scoring |
+| Dashboard research section | TO DO (dashboard stage) |
+| EdgarTools for original filings, custom tags and segments; Arelle only if it fails | ACCEPTED for the ombudsman stage, which already plans edgartools. Not part of the nightly job |
+| AI interpretation awards points | SKIP: hidden judgement |
+

@@ -265,7 +265,7 @@
     },
     "SPLIT_HISTORY": {"retries": 2, "cacheDays": 30},
     "REVISED_CASHFLOW": {"CAPEX_FCF_BONUS": 0, "SBC_IN_VALUATION": true, "MOAT": {"yieldAdjustment": 0, "sbcHeavyPenalty": 0, "sbcWatchPenalty": 0, "weights": {"hurdle": 0.375, "grossMargin": 0.3125, "growth": 0.3125, "conversion": 0}}},
-    "REINVESTMENT": {"lookbackYears": 3, "taxRate": 0.21, "incrementalReturnHurdle": 0.15, "revenueGrowthFloor": 0.1, "intensityRisePoints": 0.02, "capitalGrowthMaterial": 0.2, "interestCoverMinimum": 3, "shareIssuanceStrainPct": 5},
+    "REINVESTMENT": {"lookbackYears": 3, "taxRate": 0.21, "incrementalReturnHurdle": 0.15, "revenueGrowthFloor": 0.1, "intensityRisePoints": 0.02, "capitalGrowthMaterial": 0.2, "interestCoverMinimum": 3, "shareIssuanceStrainPct": 5, "recentYears": 1, "marginImprovePoints": 0.02, "runwayYears": 1, "minimumMarginForCashRatio": 0.05, "excusedShare": {"PRODUCTIVE_REINVESTMENT": 1, "INVESTMENT_IN_PROGRESS": 0}},
     "SEC_FIGURES": {"maxAgeDays": 200, "priorYearToleranceDays": 20, "quarterGapDays": [80, 105], "capexExceptionGrowth": 0.2, "strongCashMultiple": 1.5, "maturityWallShare": 0.3, "maturityWatchShare": 0.15, "sharesToleranceDays": 45, "sharesSplitSuspectPct": 40, "shareTags": ["EntityCommonStockSharesOutstanding", "CommonStockSharesOutstanding"], "shareTagAgreePoints": 2, "profileShareAgreePct": 5, "shareCountAgreePct": 1},
     "FUND_WEIGHTS": {"standard": {"roic": 0.4, "fcf": 0.3, "debt": 0.2, "growth": 0.1}, "hypergrowth": {"growth": 0.55, "fcf": 0.15, "roic": 0.15, "debt": 0.15}},
     "MOAT_BLEND": 0.2,

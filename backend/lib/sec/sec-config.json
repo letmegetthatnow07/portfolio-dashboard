@@ -15,6 +15,9 @@
   "insiderForms": ["4"],
   "fundForms": ["NPORT-P"],
   "quarterly": {
+    "acquisitions": ["us-gaap:PaymentsToAcquireBusinessesNetOfCashAcquired"],
+    "depreciation": ["us-gaap:DepreciationDepletionAndAmortization", "us-gaap:DepreciationAndAmortization", "ifrs-full:DepreciationAndAmortisationExpense"],
+    "researchAndDevelopment": ["us-gaap:ResearchAndDevelopmentExpense", "ifrs-full:ResearchAndDevelopmentExpense"],
     "revenue": ["us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax", "us-gaap:Revenues", "us-gaap:RevenueFromContractWithCustomerIncludingAssessedTax", "us-gaap:SalesRevenueNet", "ifrs-full:Revenue"],
     "ocf": ["us-gaap:NetCashProvidedByUsedInOperatingActivities", "us-gaap:NetCashProvidedByUsedInOperatingActivitiesContinuingOperations", "ifrs-full:CashFlowsFromUsedInOperatingActivities"],
     "capex": ["us-gaap:PaymentsToAcquirePropertyPlantAndEquipment", "us-gaap:PaymentsToAcquireProductiveAssets", "ifrs-full:PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities"],
@@ -29,14 +32,17 @@
     "capex": ["us-gaap:PaymentsToAcquireOtherPropertyPlantAndEquipment"]
   },
   "balance": {
+    "leaseLiabilities": ["us-gaap:OperatingLeaseLiabilityNoncurrent", "us-gaap:FinanceLeaseLiabilityNoncurrent"],
+    "intangibles": ["us-gaap:IntangibleAssetsNetExcludingGoodwill", "us-gaap:FiniteLivedIntangibleAssetsNet"],
+    "goodwill": ["us-gaap:Goodwill", "ifrs-full:Goodwill"],
     "cash": ["us-gaap:CashAndCashEquivalentsAtCarryingValue", "ifrs-full:CashAndCashEquivalents"],
     "shortInvestments": ["us-gaap:ShortTermInvestments", "us-gaap:MarketableSecuritiesCurrent", "us-gaap:AvailableForSaleSecuritiesDebtSecuritiesCurrent"],
     "receivables": ["us-gaap:AccountsReceivableNetCurrent", "ifrs-full:TradeAndOtherCurrentReceivables"],
     "inventory": ["us-gaap:InventoryNet", "ifrs-full:Inventories"],
     "assetsCurrent": ["us-gaap:AssetsCurrent", "ifrs-full:CurrentAssets"],
     "liabilitiesCurrent": ["us-gaap:LiabilitiesCurrent", "ifrs-full:CurrentLiabilities"],
-    "debtCurrent": ["us-gaap:DebtCurrent", "us-gaap:LongTermDebtCurrent"],
-    "debtNoncurrent": ["us-gaap:LongTermDebtNoncurrent", "ifrs-full:NoncurrentPortionOfNoncurrentBorrowings"],
+    "debtCurrent": ["us-gaap:DebtCurrent", "us-gaap:LongTermDebtCurrent", "us-gaap:LongTermDebtAndCapitalLeaseObligationsCurrent"],
+    "debtNoncurrent": ["us-gaap:LongTermDebtNoncurrent", "ifrs-full:NoncurrentPortionOfNoncurrentBorrowings", "us-gaap:LongTermDebtAndCapitalLeaseObligations"],
     "equity": ["us-gaap:StockholdersEquity", "ifrs-full:Equity"],
     "sharesOutstanding": ["dei:EntityCommonStockSharesOutstanding", "us-gaap:CommonStockSharesOutstanding"]
   },

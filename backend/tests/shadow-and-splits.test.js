@@ -2,7 +2,7 @@
 /** Split history states, one-change-at-a-time comparison, growth-spending reading and coverage. Worked by hand. */
 const fs = require('fs'), path = require('path');
 const { fetchSplits, splitHistory, shareStatus } = require('../lib/split-history');
-const { runExperiments, revisedRules } = require('../lib/experiments');
+const { runExperiments, revisedRules, growthAware } = require('../lib/experiments');
 const { reinvestment } = require('../lib/reinvestment');
 const { inputGate } = require('../lib/layer1-gate');
 const { basisId } = require('../lib/score-basis');
@@ -55,32 +55,44 @@ const ask = (request, extra = {}) => fetchSplits({ symbol: 'X', from: '2025-01-0
   t(PARAMS.layer1.CAPEX_FCF_BONUS > 0 && PARAMS.layer1.MOAT.yieldAdjustment > 0, 'the live rules are not touched');
 
   const columns = runExperiments({ score, base: { ...f, fcfMarginKnown: false, fcfYield: null }, filed: f, form4: { state: 'OK', bought: 0, rawBought: 0, sold: 5e6, _source: 'sec-form4' } });
-  t(columns.length === 5 && columns.every(Number.isFinite), 'five columns', columns);
+  t(columns.length === 6 && columns.every(Number.isFinite), 'six columns', columns);
   t(columns[0] !== columns[1] && columns[2] < columns[0], 'cash alone and insiders alone each move it', columns);
   const none = runExperiments({ score, base: f, filed: null, form4: { state: 'FAILED' } });
   t(none[1] === null && none[2] === null && none[4] === null, 'missing evidence is "not available", not a number', none);
 
-  // Growth spending. Four year-end quarters now and three years earlier.
-  const ends = y => [`${y}-03-31`, `${y}-06-30`, `${y}-09-30`, `${y}-12-31`];
-  const make = ({ rev, profit, capex, ocf, equity, debt, cash, interest = 1 }) => {
+  // Growth spending: four quarters per year for 2023, 2025 and 2026; values are yearly totals.
+  const make = ({ rev, profit, capex, ocf, equity, debt, cash, interest = [1, 1, 1], opts = { shareChange: 0 }, drop = [], years = [2023, 2025, 2026] }) => {
     const out = [];
-    [2023, 2026].forEach((y, k) => {
-      ends(y).forEach(e => [['q:revenue', rev], ['q:operatingIncome', profit], ['q:capex', capex], ['q:ocf', ocf], ['q:netIncome', profit], ['q:interestExpense', [interest, interest]]]
-        .forEach(([concept, v]) => out.push({ concept, period_end: e, value: v[k] / 4, unit: 'USD', state: 'OK', public_at: `${e}T00:00:00Z` })));
+    years.forEach((y, k) => {
+      ['03-31', '06-30', '09-30', '12-31'].forEach(d => [['q:revenue', rev], ['q:operatingIncome', profit], ['q:netIncome', profit], ['q:capex', capex], ['q:ocf', ocf], ['q:interestExpense', interest]]
+        .forEach(([concept, v]) => out.push({ concept, period_end: `${y}-${d}`, value: v[k] / 4, unit: 'USD', state: 'OK', public_at: `${y}-${d}T00:00:00Z` })));
       [['b:equity', equity], ['b:debtNoncurrent', debt], ['b:cash', cash]].forEach(([concept, v]) => out.push({ concept, period_end: `${y}-12-31`, value: v[k], unit: 'USD', state: 'OK', public_at: `${y}-12-31T00:00:00Z` }));
     });
-    return reinvestment(out, '2027-01-15');
+    return reinvestment(out.filter(r => !drop.includes(r.concept)), '2027-01-15', opts);
   };
-  const good = make({ rev: [1000, 2000], profit: [200, 500], capex: [100, 400], ocf: [250, 600], equity: [1000, 2000], debt: [200, 200], cash: [100, 100] });
-  t(good.state === 'PRODUCTIVE_REINVESTMENT', 'profit up 300 on 1000 added capital (24% after tax), sales up 26% a year', good);
-  const early = make({ rev: [1000, 2000], profit: [200, 250], capex: [100, 500], ocf: [250, 550], equity: [1000, 2000], debt: [200, 200], cash: [100, 100] });
-  t(early.state === 'INVESTMENT_IN_PROGRESS', 'sales growing, returns not there yet', early);
-  const poor = make({ rev: [1000, 1050], profit: [200, 190], capex: [100, 400], ocf: [500, 500], equity: [1000, 2000], debt: [200, 200], cash: [100, 100] });
-  t(poor.state === 'LOW_RETURN_REINVESTMENT', 'capital doubled, sales flat', poor);
-  const strain = make({ rev: [1000, 1200], profit: [100, 100], capex: [100, 500], ocf: [200, 200], equity: [1000, 1000], debt: [100, 900], cash: [100, 100] });
-  t(strain.state === 'FINANCING_STRAIN', 'negative free cash flow funded by debt', strain);
-  t(make({ rev: [1000, 1200], profit: [100, 60], capex: [100, 150], ocf: [200, 300], equity: [500, 500], debt: [900, 900], cash: [100, 100], interest: 40 }).state === 'FINANCING_STRAIN', 'interest cover 1.5 with net debt');
+  const base = { rev: [1000, 1700, 2000], profit: [200, 420, 500], capex: [100, 300, 400], ocf: [250, 520, 600], equity: [1000, 1600, 2000], debt: [200, 200, 200], cash: [100, 100, 100] };
+  const is = (name, o, state, extra = () => true) => { const v = make({ ...base, ...o }); t(v.state === state && extra(v), `${name}: ${state}`, v); };
+  is('high investment, fast growth, high return', {}, 'PRODUCTIVE_REINVESTMENT');
+  is('high investment, fast growth, returns not there yet', { profit: [200, 230, 250], equity: [1000, 1100, 2000] }, 'INVESTMENT_IN_PROGRESS');
+  is('money in for over a year and still poor', { profit: [200, 190, 195], margin: 0, equity: [1000, 1900, 2000] }, 'LOW_RETURN_REINVESTMENT');
+  is('poor older money is not hidden by fast growth', { profit: [200, 200, 210], equity: [1000, 1900, 2000] }, 'LOW_RETURN_REINVESTMENT');
+  is('slow sales, high return is not low return', { rev: [1000, 1020, 1040] }, 'PRODUCTIVE_REINVESTMENT');
+  is('strong business, no new investment', { capex: [100, 170, 200], ocf: [300, 520, 600], equity: [1000, 1020, 1050] }, 'UNVERIFIED', v => v.business === 'HEALTHY');
+  is('negative cash flow, rising debt, weak cover, falling cash', { profit: [100, 90, 80], ocf: [200, 200, 150], debt: [300, 700, 1200], cash: [300, 150, 50], interest: [20, 40, 60] }, 'FINANCING_STRAIN');
+  is('share-funded expansion with high returns and plenty of cash', { ocf: [250, 250, 250], cash: [900, 900, 900], equity: [1500, 2100, 2500], opts: { shareChange: 12 } }, 'PRODUCTIVE_REINVESTMENT', v => v.funding === 'new shares');
+  is('losses but more cash than debt and margins improving', { profit: [-400, -200, -100], ocf: [-100, -50, 0], capex: [100, 300, 400], cash: [3000, 2500, 2000], equity: [3200, 3000, 3000], opts: { shareChange: 12 } }, 'INVESTMENT_IN_PROGRESS', v => v.funding === 'new shares');
+  is('under a year of cash and no return', { profit: [-100, -200, -300], ocf: [-50, -100, -200], cash: [900, 700, 200], debt: [0, 0, 0], equity: [900, 1000, 1200], interest: [0, 0, 0] }, 'FINANCING_STRAIN');
+  is('no debt tag and no interest is no debt', { drop: ['b:debtNoncurrent', 'q:interestExpense'] }, 'PRODUCTIVE_REINVESTMENT');
+  is('interest paid but no debt tag is unknown', { drop: ['b:debtNoncurrent'] }, 'UNVERIFIED');
+  is('no operating profit filed: net profit is used and said', { drop: ['q:operatingIncome'] }, 'PRODUCTIVE_REINVESTMENT', v => v.metrics.basis === 'net profit plus interest');
+  is('a bank is not judged', { opts: { industry: 'Banking' } }, 'NOT_APPLICABLE');
   t(reinvestment([], '2027-01-15').state === 'UNVERIFIED', 'no filings: unverified');
+
+  // Only a productive reading excuses the extra spending, and only in the shadow column.
+  const view = make(base);
+  const aware = growthAware({ ...f }, view);
+  t(view.metrics.extraCapex === 200 && aware.fcfMargin > f.fcfMargin && aware.fcfYield > f.fcfYield, '400 capex against 10% of 2000 sales is 200 extra', [view.metrics.extraCapex, aware]);
+  t(growthAware({ ...f }, { ...view, state: 'LOW_RETURN_REINVESTMENT' }).fcfMargin === f.fcfMargin, 'low return is excused nothing');
 
   const g = inputGate({ isETF: false, fundamentals: { has: { roic: true, rev3y: true }, fcfMarginKnown: false, debtToEquity: 0, fcfYield: null }, scoreObj: { total: 7, coverage: 1, missing: [], weights: PARAMS.scoringProfiles.stock_with_insider } });
   t(g.requiredCoverage === 0.6, 'two of five required inputs missing is 60%', g.requiredCoverage);

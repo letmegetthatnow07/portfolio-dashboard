@@ -100,3 +100,12 @@ Still to do:
 35. Registry entries for the new formulas (tell the owner before changing docs/formulas).
 36. filedInsiders uses the daily Form 4 reader, not the stored insider_transactions rows; reconcile the two (item 1).
 
+## Update 1 January 2027
+- Nightly run of 31 December succeeded; split check worked (NO_SPLITS 5, OK 1, SEC_CONFLICT 1).
+- Growth-spending reading corrected (see recommendations.md). R&D, D&A, acquisition, goodwill, intangible, lease and two
+  debt tags added to sec-config; the ingest re-reads companies when the tag lists change. Check them against filings.
+37. filedInsiders: every company loses about 0.45 because any large-company sale exceeds the fixed dollar limit. Do: size
+    sales against market value and the company's own history before switching on. Done when: a routine pre-planned sale
+    at a very large company does not score like heavy selling.
+38. Ombudsman stage: use edgartools (MIT) for custom tags and segment data in the second reading; Arelle only if needed.
+
