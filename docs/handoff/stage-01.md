@@ -108,3 +108,9 @@ Not counted yet: SEC calls (own throttle) and dashboard API calls (Stage 8).
 Switches: all unchanged. Before this stage is signed off: thesis reconciliation, a before/after screen table, and one full run with providerQuota on.
 Needs the owner: exit P/E values 15, 1.2, 14, 35 are written in multibagger.js (fairExitPE); moving them to params.json is a shared-file change. switches.sectorPriceTwoReadings has no implementation.
 Workflow timing (not Stage 1 files): scheduled runs start 3 to 7 hours late. A daily run delayed past midnight New York is skipped as incomplete. analytics.yml relies on clock order (open item 24).
+
+## Part 15: 31 December 2026
+- Checked against main f99de0d: all 57 suites pass.
+- replay-shock and screener-run tests no longer assume any switch is off.
+- Switch flips: wiring.test.js line "every new switch ships off" (Stage 0 file) still fails when any switch is on. Proposed, owner's approval needed: an ACCEPTED list there, edited in the same pull request as the switch.
+- Open item 31 (growth-spending reading against peers) is new work after Stage 1, not part of the plan's Stage 1.

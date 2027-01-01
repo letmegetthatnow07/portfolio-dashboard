@@ -14,7 +14,7 @@ const money = url => url.includes('stlouisfed') ? { observations: [{ date: rateD
   : url.includes('analyst-estimates') ? [1, 2, 3].map(n => ({ date: (year + n) + '-12-31', epsAvg: 4 + n, revenueAvg: 100 * (1 + n), numAnalystsEps: 9, numAnalystsRevenue: 9 })) : null;
 const redis = { createClient: () => ({ on() {}, async connect() {}, async get(k) { return DB[k] ?? null; }, async set(k, v) { DB[k] = v; }, async quit() {} }) };
 const axios = { get: async () => { const e = new Error('offline'); e.response = { status: 404 }; throw e; } };
-const sb = { createClient: () => ({ from: table => { const q = { then: (ok) => ok({ data: [], error: null }) };
+const sb = { createClient: () => ({ rpc: async () => ({ data: true, error: null }), from: table => { const q = { then: (ok) => ok({ data: [], error: null }) };
   for (const k of ['select', 'eq', 'order', 'range', 'gte', 'lte', 'in', 'limit', 'insert']) q[k] = () => q;
   q.upsert = rows => { if (table === 'theses') console.log('THESES ' + rows.map(r => r.symbol).join()); if (table !== 'multibagger_results') return q; console.log('UPSERT ' + JSON.stringify(rows.map(r => r.symbol + ':' + r.source)));
     return Promise.resolve({ error: process.env.DB_DOWN ? { message: 'down' } : null }); }; return q; } }) };
@@ -33,7 +33,8 @@ const out = `${run.stdout}${run.stderr}`;
 const problems = [];
 const report = fs.existsSync(summary) ? fs.readFileSync(summary, 'utf8') : '';
 if (fs.existsSync(summary)) fs.unlinkSync(summary);
-if (!/Shock rules: what they would have changed/.test(report) || !/\| HELD \| STOCK \|/.test(report)) problems.push('a recorded shock must appear in the trial table');
+// the trial table exists only while the switch is off; when it is on, the rules apply to the result itself
+if (!require('../lib/shared/params').PARAMS.switches.shockRules && (!/Shock rules: what they would have changed/.test(report) || !/\| HELD \| STOCK \|/.test(report))) problems.push('a recorded shock must appear in the trial table');
 if (run.status !== 0 || /FATAL|is not a function|is not defined/.test(out)) problems.push('the run crashed');
 if (!/Supabase history:/.test(out)) problems.push('never reached the history save');
 if (!/Watchlist: 2 to screen/.test(out) || (out.match(/^\s+HELD\s/gm) || []).length !== 1) problems.push('a held stock on the watchlist must be screened once');
