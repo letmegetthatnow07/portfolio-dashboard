@@ -115,6 +115,24 @@ tests/handoffs.test.js locks: price key and basis shared with analytics; predict
 - See integration-open-items.md items 27 to 36. No live score changes: 40,000 cases identical with the default rules.
 - calculateScore takes an optional rule set (last argument) so the shadow uses the same code as the live score.
 
+## Sign-off state against the plan (1 January 2027, main at ee7a07f, 57 suites pass)
+| Plan item (daily engine) | State |
+|---|---|
+| 1 No invented values; 80% coverage for a verdict | PARTLY: built; neutral values stay in the number and verdicts are only held with switches.strictInputs on |
+| 2 Revenue growth 3-year only | PARTLY: 1-year is still used when 3-year is absent, until strictInputs is on |
+| 3 to 5 Indicator windows, returns and beta, ADD history, warning windows | DONE |
+| 6 Free cash flow | PARTLY: signs and unknowns fixed; the provider sends none, filed figures are behind secCashFlow (off); conversion still defaults to 0.5 |
+| 7 Debt, negative equity; 9 quarterly flags from filed quarters; 10 AI removed | DONE |
+| 8 Insiders | PARTLY: invented dollars removed; the live feed returns 429; filed Form 4 behind filedInsiders (off) |
+| 11 Workflow and provider calls | DONE; the shared quota is behind providerQuota (off) |
+| 12 Price history, predictions, job runs | DONE |
+| Switches exitRuleV2, eightKRules, shockRules | Built, off. The five-year exit back-test is NOT done |
+| Formula registry entries and tags for the new rules | NOT DONE (tell the owner before changing docs/formulas) |
+
+Open in recommendations.md and belonging to the daily engine, not built: insider sale materiality; fixed weights when a
+feed fails; critical filing kept apart from the score; averaged margins without the zero cliff; last-available verdict
+with date; remaining calibration numbers (news age, earnings, insider windows); filing date as the known-from date.
+
 ## Left for integration
 @formula tags and registry entries for the new rules; momentum and volatility display numbers in quant-engine.js.
 
